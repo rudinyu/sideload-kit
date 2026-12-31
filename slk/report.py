@@ -134,13 +134,22 @@ def ioc_rows(res: dict) -> list[dict]:
         if key not in seen: seen.add(key); uniq.append(r)
     return uniq
 
+def decompiled_table(res: dict) -> str:
+    """Section 5 (only with `report --decompile`): one row per decompiled function, code in its own file."""
+    rows = [dict(file=name, rva=f'{f["rva"]:#x}', va=f'{f["va"]:x}', apis=', '.join(f['apis']),
+                 code=os.path.relpath(f['path'], res['out_dir']) if 'path' in f else 'ERROR: ' + f['error'])
+            for name, a in _pe_blocks(res) for f in a.get('decompiled', [])]
+    return md_table(rows, ['file', 'rva', 'va', 'apis', 'code']) if rows else ''
+
 def report_md(res: dict) -> str:
+    dec = decompiled_table(res)
     return '\n'.join([
         f'# sideload-kit report: {res["case"]}', '', f'case dir: `{res["case_dir"]}`  \noutput: `{res["out_dir"]}`', '',
         '## 1. Files', '', files_table(res), '',
         '## 2. Loader API sequence (apihash seed/cmp sites)', '', api_sequence(res),
         '## 3. Decryption stages', '', stages_table(res), '',
-        '## 4. Config / IOCs', '', md_table(config_rows(res), ['kind', 'value', 'source', 'how']) or '_none_', ''])
+        '## 4. Config / IOCs', '', md_table(config_rows(res), ['kind', 'value', 'source', 'how']) or '_none_', ''] +
+        (['## 5. Decompiled loader functions (Ghidra pseudocode)', '', dec, ''] if dec else []))
 
 def write_report(res: dict, out_dir: str) -> tuple[str, str]:
     """Write report.md, iocs.csv and rules.yar (YARA draft, see slk/yara_gen.py) into out_dir;

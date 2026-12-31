@@ -9,12 +9,13 @@
   carve FILE                 list embedded PEs + entropy map
   container FILE [--json]    guess an unknown container's structure (XOR'd length table, stub, ISO...)
   report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv + rules.yar
+  decompile FILE VA [VA..]   Ghidra pseudocode of the functions at VA, via REA in an offline VM (sandbox/rea/)
   yara CASE_DIR -o OUT       only the YARA draft (rules.yar) from apihash sites + crypto fingerprints
 Family drivers live in families/ (teniodl_db.py, rainmeter_bin.py).
 """
 import sys, os, json, argparse
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -27,7 +28,8 @@ def main():
     s = sub.add_parser('xrefs'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0)); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('carve'); s.add_argument('file')
     s = sub.add_parser('container'); s.add_argument('file'); s.add_argument('--json', action='store_true')
-    s = sub.add_parser('report'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True); s.add_argument('--emu-strings', action='store_true'); s.add_argument('--json', action='store_true')
+    s = sub.add_parser('report'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True); s.add_argument('--emu-strings', action='store_true'); s.add_argument('--json', action='store_true'); s.add_argument('--decompile', type=int, nargs='?', const=5, default=0, metavar='N', help='decompile the N busiest loader functions per PE in the REA sandbox (default 5)')
+    s = sub.add_parser('decompile'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0), nargs='+'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0)); s.add_argument('--timeout', type=float, default=600); s.add_argument('--json', action='store_true')
     s = sub.add_parser('yara'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True)
     a = ap.parse_args()
     def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
@@ -66,10 +68,21 @@ def main():
         cands = container.guess(open(a.file, 'rb').read())
         print(json.dumps(cands, indent=2) if a.json else container.describe(cands))
     elif a.cmd == 'report':
+        if a.decompile:                                # fail before the long run, not after it
+            try: rea.check_available()
+            except rea.SandboxError as ex: raise SystemExit(f'report --decompile: {ex}')
         res = pipeline.run_case(a.case_dir, a.out, emu_strings=a.emu_strings)
+        if a.decompile: pipeline.decompile_case(res, a.decompile)
         md, cs = report.write_report(res, a.out)
         if a.json: print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
         print('wrote', md, 'and', cs, 'and', os.path.join(a.out, 'rules.yar'))
+    elif a.cmd == 'decompile':
+        try: fns = rea.decompile(load(), a.va, a.timeout)
+        except (rea.SandboxError, ValueError) as ex: raise SystemExit(f'decompile: {ex}')
+        if a.json: print(json.dumps(fns, indent=2, ensure_ascii=False))
+        else:
+            for f in fns: print(f'// function VA {f["va"]:#x} RVA {f["rva"]:#x}\n' + (f.get('code') or f'// ERROR: {f["error"]}\n'))
+        if any('error' in f for f in fns): raise SystemExit(1)
     elif a.cmd == 'yara':
         print('wrote', yara_gen.write_rules(pipeline.run_case(a.case_dir, a.out), a.out))
 if __name__ == '__main__': main()

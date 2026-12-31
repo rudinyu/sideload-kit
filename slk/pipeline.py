@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, sys, hashlib
 from .pe_load import PEImage
-from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660
+from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path: sys.path.insert(0, _ROOT)
@@ -177,6 +177,27 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
                                         emu_strings=emu_strings, names=names)
         except Exception as ex: d['error'] = str(ex)
         res['derived'].append(d)
+
+def decompile_case(res: dict, limit: int = 5) -> None:
+    """Optional last step: for every analysed PE with resolved API-hash sites, decompile its `limit`
+    busiest loader functions in the REA sandbox (slk/rea.py). Adds 'decompiled' [{va, rva, apis, code,
+    path} | {.., error}] to each analysis and writes the code to out_dir/decompiled/. A sandbox failure
+    is recorded per PE; the rest of the report is unaffected."""
+    outd = os.path.join(res['out_dir'], 'decompiled')
+    for a in res['pe_analysis'] + [d['analysis'] for d in res['derived'] if 'analysis' in d]:
+        if not any(s['resolved'] for s in a['api_sites']): continue
+        pe = PEImage(a['file'], mapped=a['mapped'], base=a['base'] if a['mapped'] else None)
+        fns = rea.api_functions(pe, a['api_sites'], limit)
+        try: got = {g['rva']: g for g in rea.decompile(pe, [f['va'] for f in fns])}
+        except rea.SandboxError as ex: got = {f['rva']: dict(error=str(ex)) for f in fns}
+        a['decompiled'] = [dict(got[f['rva']], **f) for f in fns]
+        for f in a['decompiled']:
+            if 'code' not in f: continue
+            os.makedirs(outd, exist_ok=True)
+            f['path'] = os.path.join(outd, f'{os.path.basename(a["file"])}_{a["sha256"][:8]}_{f["rva"]:x}.c')
+            with open(f['path'], 'w', encoding='utf-8') as fh:
+                fh.write(f'// {os.path.basename(a["file"])} sha256 {a["sha256"]}\n// function RVA {f["rva"]:#x}, VA {f["va"]:#x}; '
+                         f'hashed APIs: {", ".join(f["apis"])}\n// Ghidra pseudocode, not original source\n\n{f["code"]}')
 
 def derived_pes(fr: dict) -> list[dict]:
     """PE files a driver produced: carved .pe_ files (file images) and memory dumps (mapped=True, base)."""

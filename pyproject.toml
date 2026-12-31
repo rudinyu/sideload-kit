@@ -1,3 +1,4 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not sandbox'"
+markers = ["sandbox: boots the real slk-rea VM (needs sandbox/rea/build.sh); run with -m sandbox"]

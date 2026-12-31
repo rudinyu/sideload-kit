@@ -9,7 +9,7 @@ import pefile
 
 class PEImage:
     def __init__(self, path=None, data=None, mapped=False, base=None):
-        self.path = path
+        self.path = path; self.mapped = mapped
         raw = data if data is not None else open(path, 'rb').read()
         self.raw = bytes(raw)
         if mapped:

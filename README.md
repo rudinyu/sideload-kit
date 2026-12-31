@@ -40,6 +40,8 @@ slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extra
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
+slk/rea.py            M9  optional: Ghidra pseudocode via REA, only inside an offline throw-away VM
+sandbox/rea/              image definition for that VM (Containerfile, npm lockfile, build.sh)
 families/__init__.py      DRIVERS + match(): picks a driver by the container's bytes, not its name
 families/teniodl_db.py    zymophore.db container: header XOR 0xAA, 4 blobs, ChaCha-variant, ctr=index+1
 families/rainmeter_bin.py Rainmeter.bin: emulate ror13 stub → dump inner DLL → emulate config decrypt → parse
@@ -89,6 +91,24 @@ where `<offset>` is the file offset of the file's data inside the image; table 3
 `structure guess` row with `extracted N files`. Driver output for a container found in an image lands under
 `iso_<image-stem>/<family>/`, so two images holding a `Rainmeter.bin` each do not overwrite one another.
 
+### Decompile in a sandbox (optional)
+[REA](https://github.com/morluto/rea) (MIT) drives Ghidra to turn a function into pseudocode. Its parsers
+are third-party code fed with malware, so `slk` runs it only inside an Apple `container` VM.
+Needs macOS on Apple silicon, `container`, and a local Ghidra 12.2 (Homebrew's, or `GHIDRA_INSTALL_DIR`).
+```
+sandbox/rea/build.sh                                                  # once; needs network, about 2 minutes
+python3 -I slk-cli.py decompile samples/case1/x.dll 0x180041170       # any VA inside the function (x64)
+python3 -I slk-cli.py decompile out/case2/inner_mapped.bin 0x451165c4 --mapped --base 0x450b2000
+python3 -I slk-cli.py report samples/case1/ -o out/case1/ --decompile # + section 5: 5 busiest loader functions per PE
+python3 -I -m pytest -m sandbox                                       # boots the VM and probes its limits
+```
+* **Isolation**: one VM per call; no network or DNS, all capabilities dropped, non-root, read-only root
+  filesystem, CPU / memory / time / output limits. The only host path inside is a read-only copy of the sample.
+* **Fails closed**: without the VM or the image the command stops. There is no switch to run REA on the host.
+* **Static only**: REA can also launch and debug targets; `slk` calls nothing but `rea decompile`, and
+  Frida's native part is not installed in the image.
+* **Output is untrusted**: it returns over stdout, and control and bidirectional characters are removed.
+
 ### x86 samples
 `PEImage.is64` drives everything: `apihash`, `strings`, `crypto` and `triage` work on PE32 as they are,
 and `Emu(mode='x86')` emulates stdcall/cdecl routines (all arguments on the stack, 4-byte pointers,
@@ -135,5 +155,7 @@ unhandled API; give every finding an RVA so someone else can check it.
   walks subdirectories, but ignores Rock Ridge names, El Torito boot entries and multi-extent files
   (only the first extent is used), and does not open UDF-only or hybrid-MBR images. Nested images
   (an ISO inside an ISO) are extracted but not opened again.
+* `report --decompile` picks functions by resolved API-hash sites, so PEs without any are skipped; use
+  `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.

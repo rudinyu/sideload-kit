@@ -1,0 +1,25 @@
+# Offline analysis image: REA (static commands only) + Ghidra + JDK, run by slk/rea.py with
+# no network, a read-only root filesystem and no capabilities. Network is used only at BUILD time
+# (Debian packages, npm lockfile). Ghidra comes from the local install staged by build.sh.
+FROM node:24-trixie-slim AS decompiler
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends make g++ bison flex >/dev/null
+COPY ghidra/Ghidra/Features/Decompiler/src/decompile/cpp /src
+# Ghidra's release archive has no linux_arm_64 decompiler; ARCH_TYPE= drops the x86-only -m64 flag.
+RUN cd /src && make -j"$(nproc)" ARCH_TYPE= ghidra_opt >/tmp/make.log 2>&1 || { tail -40 /tmp/make.log; exit 1; }
+
+FROM node:24-trixie-slim
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends openjdk-25-jdk-headless procps >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+COPY ghidra /opt/ghidra
+COPY --from=decompiler /src/ghidra_opt /opt/ghidra/Ghidra/Features/Decompiler/os/linux_arm_64/decompile
+COPY package.json package-lock.json /opt/rea/
+# --ignore-scripts: no third-party install script runs, and Frida's native part is never fetched.
+RUN cd /opt/rea && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error \
+ && ln -s /usr/lib/jvm/java-25-openjdk-arm64 /opt/jdk \
+ && chmod -R a+rX /opt/ghidra /opt/rea
+ENV GHIDRA_INSTALL_DIR=/opt/ghidra JAVA_HOME=/opt/jdk HOME=/work TMPDIR=/work XDG_CACHE_HOME=/work/.cache \
+    PATH=/opt/rea/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+USER 1000:1000
+WORKDIR /work
+ENTRYPOINT ["rea"]
