@@ -15,7 +15,7 @@ Built from two real cases (Dec 2026):
   (ordinal 8) + `Rainmeter.bin` (ror13 stub + Huffman) → inner DLL with ChaCha20 config (WSS C2).
 
 ## Install
-Needs Python 3.11+. This puts a `slk` command on your PATH, in its own environment:
+Needs Python 3.11+ on Windows (x64), macOS or Linux. This puts a `slk` command on your PATH, in its own environment:
 ```
 uv tool install git+https://github.com/rudinyu/sideload-kit      # or: pipx install git+https://...
 uv tool install /path/to/checkout                                # from a local copy
@@ -64,6 +64,7 @@ An installed copy does not update itself: after `uv tool upgrade`, run `slk skil
 ## Layout
 ```
 slk/skill.py              prints or installs slk/skills/sideload-analysis/SKILL.md, the guide for AI agents
+slk/winsafe.py            Windows: tools only from PATH, no DLLs from the current folder, names that cannot be double-clicked
 slk/_entry.py             the installed `slk` command: restarts under python -I
 slk-cli.py                the same CLI from a checkout (python3 -I slk-cli.py <cmd> ...)
 slk/pe_load.py        M0  PEImage: files AND memory-dumped images (mapped=True, base=)

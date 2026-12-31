@@ -92,7 +92,7 @@ def crypto_rule(name: str, a: dict, case: str) -> str | None:
                       *_meta(a, case), '    strings:', *strs, '    condition:', '        ' + ' and '.join(cond), '}'])
 
 def _pe_blocks(res: dict):
-    for a in res.get('pe_analysis', []): yield os.path.basename(a['file']), a
+    for a in res.get('pe_analysis', []): yield a.get('name') or os.path.basename(a['file']), a
     for d in res.get('derived', []):
         if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
 

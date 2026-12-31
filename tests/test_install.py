@@ -17,22 +17,22 @@ def test_runtime_files_are_inside_the_package():
 def test_cli_restarts_isolated(monkeypatch):
     seen = {}
     def execv(exe, argv): seen['argv'] = argv; raise SystemExit
-    monkeypatch.setattr(m.os, 'execv', execv); monkeypatch.setattr(m.sys, 'argv', ['slk', 'sig', 'a b.dll'])
+    monkeypatch.setattr(m.os, 'execv', execv); monkeypatch.setattr(m, '_run_and_wait', lambda argv: execv(None, argv)); monkeypatch.setattr(m.sys, 'argv', ['slk', 'sig', 'a b.dll'])
     monkeypatch.setattr(m.sys, 'flags', type('F', (), {'isolated': 0}))
     with pytest.raises(SystemExit): m.cli()
     assert seen['argv'] == [sys.executable, '-I', '-m', 'slk', 'sig', 'a b.dll']
 
 
 def test_planted_modules_are_not_loaded(tmp_path):
-    for n in ('json', 'pefile', 'argparse'): (tmp_path / f'{n}.py').write_text('raise SystemExit("PLANTED")')
+    for n in ('json', 'pefile', 'argparse'): (tmp_path / f'{n}.py').write_text('raise SystemExit("PLANTED")', encoding='utf-8')
     # what the installed console script does, run from a hostile directory that is also on PYTHONPATH
-    code = f'import sys; sys.path.append({ROOT!r}); import os; os.execv = lambda e, a: print("restart", a[1:4]) or sys.exit(0)\nfrom slk._entry import cli; cli()'
-    r = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=str(tmp_path)))
+    code = f'import sys; sys.path.append({ROOT!r}); import os; from slk import _entry; os.execv = lambda e, a: print("restart", a[1:4]) or sys.exit(0); _entry._run_and_wait = lambda a: os.execv(0, a)\n_entry.cli()'
+    r = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, capture_output=True, encoding='utf-8', env=dict(os.environ, PYTHONPATH=str(tmp_path)))
     assert r.stdout.strip() == "restart ['-I', '-m', 'slk']" and 'PLANTED' not in r.stderr
 
 
 def _slk(*args, cwd=None):
-    return subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), *args], capture_output=True, text=True, cwd=cwd)
+    return subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), *args], capture_output=True, encoding='utf-8', cwd=cwd)
 
 
 def test_version_and_family_from_any_directory(tmp_path):
@@ -43,6 +43,6 @@ def test_version_and_family_from_any_directory(tmp_path):
 
 
 def test_build_sandbox_runs_the_bundled_script(monkeypatch):
-    monkeypatch.setattr(rea.shutil, 'which', lambda n: '/x/container')
+    monkeypatch.setattr(rea, 'MACOS', True); monkeypatch.setattr(rea.shutil, 'which', lambda n: '/x/container')
     monkeypatch.setattr(rea.subprocess, 'run', lambda argv, **k: subprocess.CompletedProcess(argv, 0 if os.path.isfile(argv[1]) else 1))
     assert rea.build_image() == 0

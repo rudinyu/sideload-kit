@@ -15,6 +15,7 @@ re-located in the image as ``<image>:<offset>``.
 """
 from __future__ import annotations
 import hashlib, os, re, struct
+from . import winsafe
 
 SECTOR = 2048
 VD_START = 0x8000                     # system area = 16 sectors
@@ -121,20 +122,25 @@ _BAD = re.compile(r'[\x00-\x1f<>:"|?*\\]')
 
 def safe_name(name: str) -> str:
     """One path component that cannot escape the extraction directory."""
-    n = _BAD.sub('_', name).strip().strip('.')
+    n = _BAD.sub('_', name).lstrip(' .').rstrip(' .')
+    if winsafe.reserved(n): n = '_' + n              # NUL.txt is a device on Windows
     return n or '_'
 
 
 def extract(data: bytes, out_dir: str) -> list[dict]:
     """Write every file of the image to ``out_dir/iso/<path>`` (subdirectories mirrored, names
-    sanitised) and return ``list_files`` entries extended with ``out_path`` and ``sha256``.
+    sanitised, '_' appended on Windows) and return ``list_files`` entries extended with ``out_path`` and ``sha256``.
     Files whose extent lies outside the image are written truncated and flagged ``truncated=True``."""
     files = list_files(data)
     base = os.path.join(out_dir, 'iso')
     os.makedirs(base, exist_ok=True)
+    used = set()
     for f in files:
         parts = [safe_name(p) for p in f['path'].split('/')]
-        dst = os.path.join(base, *parts)
+        parts[-1] = winsafe.disk_name(parts[-1])
+        dst, n = os.path.join(base, *parts), 2
+        while dst.lower() in used: dst = os.path.join(base, *parts[:-1], f'{n}_{parts[-1]}'); n += 1   # A.txt and a.txt
+        used.add(dst.lower())
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         raw = data[f['offset']:f['offset'] + f['size']]
         if len(raw) < f['size']: f['truncated'] = True

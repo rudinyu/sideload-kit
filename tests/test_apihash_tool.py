@@ -24,7 +24,7 @@ def test_collect_counts_failures_and_module_names(fx64_path, tmp_path):
     d = tmp_path / 'sys32'; d.mkdir()
     shutil.copy(fx64_path, d / 'FIXTURE.DLL')
     (d / 'broken.sys').write_bytes(b'MZ' + b'\0' * 64)
-    (d / 'readme.txt').write_text('not a pe')
+    (d / 'readme.txt').write_text('not a pe', encoding='utf-8')
     names, scanned, failed = tool.collect(str(d))
     assert (scanned, failed) == (2, 1)
     assert names == {'Run', 'Stop', 'fixture.dll'}
@@ -41,18 +41,18 @@ def test_merge_names_keeps_comments_dedups_sorts():
 def test_tool_dry_run_and_merge_into_copy(fx64_path, tmp_path):
     d = tmp_path / 'sys32'; d.mkdir(); shutil.copy(fx64_path, d / 'fixture.dll')
     dic = tmp_path / 'api_names.txt'; shutil.copy(os.path.join(ROOT, 'slk', 'data', 'api_names.txt'), dic)
-    orig = dic.read_text().splitlines()
+    orig = dic.read_text(encoding='utf-8').splitlines()
     comments = [l for l in orig if l.startswith('#')]
     before = len({l.strip() for l in orig if l.strip() and not l.startswith('#')})
     py = sys.executable
-    r = subprocess.run([py, '-I', TOOL, str(d), '-o', str(dic), '--dry-run'], capture_output=True, text=True)
+    r = subprocess.run([py, '-I', TOOL, str(d), '-o', str(dic), '--dry-run'], capture_output=True, encoding='utf-8')
     assert r.returncode == 0, r.stderr
     assert 'files scanned: 1  parse failures: 0  exports found: 3' in r.stdout
     assert f'names before: {before}  after: {before + 3}  added: 3' in r.stdout
-    assert dic.read_text().splitlines() == orig                     # dry run wrote nothing
-    r = subprocess.run([py, '-I', TOOL, str(d), '-o', str(dic)], capture_output=True, text=True)
+    assert dic.read_text(encoding='utf-8').splitlines() == orig                     # dry run wrote nothing
+    r = subprocess.run([py, '-I', TOOL, str(d), '-o', str(dic)], capture_output=True, encoding='utf-8')
     assert r.returncode == 0, r.stderr
-    new = dic.read_text().splitlines()
+    new = dic.read_text(encoding='utf-8').splitlines()
     assert [l for l in new if l.startswith('#')] == comments         # comments survive, in order
     assert new[:len(comments)] == comments
     body = new[len(comments):]

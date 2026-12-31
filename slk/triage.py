@@ -12,9 +12,15 @@ SYSTEM_DLLS = {'kernel32.dll','kernelbase.dll','ntdll.dll','user32.dll','advapi3
 def is_system(d):
     d = d.lower(); return d in SYSTEM_DLLS or d.startswith(('api-ms-win','ext-ms-win','vcruntime','msvcp','msvcr','d3d','dxgi'))
 
-def triage_file(path):
-    raw = open(path, 'rb').read()
-    rec = dict(file=os.path.basename(path), size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+def triage_file(path, name=None):
+    """Classify one file. name: what the file is really called, when its name on disk differs. A file that
+    cannot be read (antivirus often locks or removes samples) gives a record of type 'unreadable'."""
+    name = name or os.path.basename(path)
+    try: raw = open(path, 'rb').read()
+    except OSError as ex:
+        return dict(file=name, type='unreadable', size=0, sha256='-', md5='-', entropy=0.0,
+                    flags=[f'UNREADABLE, NOT ANALYSED ({ex.strerror or ex}); antivirus may have blocked or removed it'])
+    rec = dict(file=name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
                md5=hashlib.md5(raw).hexdigest(), entropy=round(entropy(raw), 3), flags=[])
     if raw[:2] != b'MZ':
         rec['type'] = 'data'

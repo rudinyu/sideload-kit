@@ -45,7 +45,7 @@ def load_names(extra: Iterable[str] | None = None, path: str | None = None) -> s
     p = path or DEFAULT_NAMES_PATH
     names: set[str] = set()
     if os.path.exists(p):
-        names |= {l.strip() for l in open(p) if l.strip() and not l.startswith('#')}
+        names |= {l.strip() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')}
     if extra: names |= set(extra)
     names |= {n.replace('Nt', 'Zw', 1) for n in names if n.startswith('Nt')}   # Zw twins
     return names

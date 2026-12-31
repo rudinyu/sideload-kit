@@ -137,13 +137,15 @@ def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False,
         progress(os.path.basename(path))
         r = triage.triage_file(path)
         res['files'].append(r)
-        if r.get('type') == 'data' and iso9660.is_iso(open(path, 'rb').read()):
-            for er, epath, eout in _extract_iso(r, path, out_dir):
-                progress(f'{r["file"]}: {er["file"]}')
-                res['files'].append(er)
-                _analyze_file(res, er, epath, eout, emu_strings, names)
-            continue
-        _analyze_file(res, r, path, out_dir, emu_strings, names)
+        try:
+            if r.get('type') == 'data' and iso9660.is_iso(open(path, 'rb').read()):
+                for er, epath, eout in _extract_iso(r, path, out_dir):
+                    progress(f'{r["file"]}: {er["file"]}')
+                    res['files'].append(er)
+                    _analyze_file(res, er, epath, eout, emu_strings, names)
+            else: _analyze_file(res, r, path, out_dir, emu_strings, names)
+        except OSError as ex:                 # a sample can vanish between two reads: antivirus
+            r['flags'].append(f'ANALYSIS FAILED: {ex.strerror or ex}; antivirus may have blocked or removed a file')
     return res
 
 def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]]:
@@ -153,7 +155,7 @@ def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]
     per extracted file, each rec carrying origin='<image>:<offset>' and image_offset."""
     raw = open(path, 'rb').read()
     r['container_guess'] = container.guess(raw)[:3]
-    iso_out = os.path.join(out_dir, 'iso_' + os.path.splitext(r['file'])[0])
+    iso_out = os.path.join(out_dir, iso9660.safe_name('iso_' + os.path.splitext(r['file'])[0]))
     try: files = iso9660.extract(raw, iso_out)
     except Exception as ex:
         r['iso_error'] = str(ex); r['iso_extracted'] = 0
@@ -162,7 +164,7 @@ def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]
     r['iso_extracted'] = len(files)
     out = []
     for f in files:
-        er = triage.triage_file(f['out_path'])
+        er = triage.triage_file(f['out_path'], os.path.basename(f['path']))
         er['file'] = f['path']
         er['origin'] = f'{r["file"]}:{f["offset"]:#x}'
         er['image_offset'] = f['offset']
@@ -175,7 +177,7 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
     drv_out/<family>/) and the static pass over what it derived, else a container structure guess."""
     origin = r.get('origin')
     if r.get('type') in ('exe', 'dll'):
-        try: res['pe_analysis'].append(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin))
+        try: res['pe_analysis'].append(dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file'])))
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
         return
     drv = families.match(r, path)
@@ -195,7 +197,10 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
     fr['source_file'] = r['file'] + (f' ({origin})' if origin else '')
     res['families'].append(fr)
     for d in derived_pes(fr):
-        raw = open(d['path'], 'rb').read()
+        try: raw = open(d['path'], 'rb').read()
+        except OSError as ex:
+            fr['error'] = f'{os.path.basename(d["path"])} was unpacked but cannot be read ({ex.strerror or ex}); antivirus may have removed it'
+            continue
         d.update(_hashes(raw), size=len(raw))
         if origin: d['origin'] = f'{origin} {r["file"]} {d["origin"]}'
         try: d['analysis'] = analyze_pe(d['path'], mapped=d.get('mapped', False), base=d.get('base'),
@@ -219,9 +224,9 @@ def decompile_case(res: dict, limit: int = 5) -> None:
         for f in a['decompiled']:
             if 'code' not in f: continue
             os.makedirs(outd, exist_ok=True)
-            f['path'] = os.path.join(outd, f'{os.path.basename(a["file"])}_{a["sha256"][:8]}_{f["rva"]:x}.c')
+            f['path'] = os.path.join(outd, f'{(a.get("name") or os.path.basename(a["file"]))}_{a["sha256"][:8]}_{f["rva"]:x}.c')
             with open(f['path'], 'w', encoding='utf-8') as fh:
-                fh.write(f'// {os.path.basename(a["file"])} sha256 {a["sha256"]}\n// function RVA {f["rva"]:#x}, VA {f["va"]:#x}; '
+                fh.write(f'// {(a.get("name") or os.path.basename(a["file"]))} sha256 {a["sha256"]}\n// function RVA {f["rva"]:#x}, VA {f["va"]:#x}; '
                          f'hashed APIs: {", ".join(f["apis"])}\n// Ghidra pseudocode, not original source\n\n{f["code"]}')
 
 def derived_pes(fr: dict) -> list[dict]:

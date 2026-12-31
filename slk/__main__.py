@@ -17,20 +17,22 @@
   skill [--install [DIR]]    print the guide that teaches any AI agent to use slk, or install it as an Agent Skill
 """
 import os, sys, json, argparse, contextlib
+from . import winsafe
+winsafe.harden()                    # before capstone and unicorn load their DLLs
 from . import __version__, families
 import pefile
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea, skill
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea, skill, iso9660
 
 def analyze(paths: list[str], out: str | None, fast: bool) -> None:
     """Everything slk can do for the given inputs, then a summary on stdout. Progress goes to stderr.
     Decompilation runs only if the sandbox is ready; otherwise the summary says why it was skipped."""
     try: pipeline.case_files(paths)
     except ValueError as ex: raise SystemExit(f'analyze: {ex}')
-    out = out or os.path.join('out', pipeline.case_name(paths))
+    out = out or os.path.join('out', iso9660.safe_name(pipeline.case_name(paths)))
     say = lambda m: print(m, file=sys.stderr, flush=True)
     skipped = 'emulated strings and decompilation (--fast)' if fast else None
-    with open(os.devnull, 'w') as null, contextlib.redirect_stdout(null):      # drivers narrate on stdout
+    with open(os.devnull, 'w', encoding='utf-8') as null, contextlib.redirect_stdout(null):      # drivers narrate on stdout
         res = pipeline.run_case(paths, out, emu_strings=not fast, progress=lambda n: say(f'analysing {rea.clean(n)}'))
         if not fast:
             try: rea.check_available()
@@ -75,7 +77,7 @@ def main():
     elif a.cmd == 'sig':
         print(json.dumps(authenticode.check(load()), indent=2))
     elif a.cmd == 'apihash':
-        pe = load(); names = apihash.load_names(open(a.names).read().split() if a.names else None)
+        pe = load(); names = apihash.load_names(open(a.names, encoding='utf-8').read().split() if a.names else None)
         pairs = apihash.scan_seed_cmp_pairs(pe)
         for va, seed, tgt in pairs:
             hit = apihash.resolve(tgt, names, a.algo, seed)

@@ -9,10 +9,11 @@ from the caller reaches the command line except addresses formatted from ints.
 Addresses are VAs; every result also carries the RVA. Build the image with `slk build-sandbox`.
 """
 from __future__ import annotations
-import json, os, re, shutil, subprocess, tempfile, time, uuid
+import json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from .pe_load import PEImage
 
 IMAGE = os.environ.get('SLK_REA_IMAGE', 'slk-rea:7.2.0')
+MACOS = sys.platform == 'darwin'
 MAX_OUTPUT = 32 << 20            # bytes of VM output accepted; output derived from malware is untrusted
 MAX_FUNCTIONS = 50
 
@@ -40,6 +41,7 @@ def sandbox_argv(in_dir: str, name: str, cpus: int = 4, memory: str = '6g') -> l
 
 def check_available() -> None:
     """Raise SandboxError with a fix if the VM runtime or the image is missing."""
+    if not MACOS: raise SandboxError('decompiling needs a Mac with Apple silicon; everything else works on this system')
     if not shutil.which('container'):
         raise SandboxError("Apple's `container` is not installed; REA only runs inside it")
     try: r = subprocess.run(['container', 'image', 'inspect', IMAGE], capture_output=True, timeout=30)
@@ -49,6 +51,7 @@ def check_available() -> None:
 def build_image() -> int:
     """Build the sandbox image from the definition shipped in slk/sandbox/rea/ (needs network and a
     local Ghidra 12.2+, which is only copied). Returns the exit status of build.sh."""
+    if not MACOS: raise SandboxError('decompiling needs a Mac with Apple silicon; everything else works on this system')
     if not shutil.which('container'): raise SandboxError("Apple's `container` is not installed")
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sandbox', 'rea', 'build.sh')
     return subprocess.run(['/bin/sh', script], env=dict(os.environ, SLK_REA_IMAGE=IMAGE)).returncode

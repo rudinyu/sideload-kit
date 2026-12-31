@@ -28,7 +28,7 @@ def triage_md(recs: list[dict]) -> str:
     return md_table(rows, ['file', 'type', 'size', 'sha256', 'entropy', 'signature', 'flags'])
 
 def ioc_csv(rows: list[dict], path: str) -> None:
-    with open(path, 'w', newline='') as f:
+    with open(path, 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=IOC_COLS); w.writeheader(); [w.writerow(r) for r in rows]
 
 # --- report.md sections ---------------------------------------------------------------------
@@ -47,7 +47,7 @@ def files_table(res: dict) -> str:
     return md_table(rows, ['file', 'type', 'arch', 'size', 'sha256', 'entropy', 'signature', 'flags'])
 
 def _pe_blocks(res: dict):
-    for a in res['pe_analysis']: yield label(dict(file=os.path.basename(a['file']), origin=a.get('origin'))), a
+    for a in res['pe_analysis']: yield label(dict(file=a.get('name') or os.path.basename(a['file']), origin=a.get('origin'))), a
     for d in res['derived']:
         if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
 
@@ -114,6 +114,7 @@ def ioc_rows(res: dict) -> list[dict]:
     pkg, rows = res['case'], []
     add = lambda t, v, src, note='': rows.append(dict(indicator_type=t, indicator_value=v, package=pkg, source=src, handling='TLP:AMBER', note=note))
     for r in res['files']:
+        if r.get('type') == 'unreadable': continue       # no hashes
         src = label(r)                                   # extracted files: 'name (<image>:<offset>)'
         add('sha256', r['sha256'], src, r.get('type', '')); add('md5', r['md5'], src, r.get('type', ''))
         if r.get('imphash'): add('imphash', r['imphash'], src)
@@ -162,6 +163,7 @@ def summary(res: dict) -> str:
         if got: out += ['', title] + [f'  {k:<12} {v}   [{s}]' for (k, v), s in got.items()]
     bad = [f'  {f["source_file"]}: {f["error"]}' for f in res['families'] if f.get('error')]
     bad += [f'  {os.path.basename(d["path"])}: {d["error"]}' for d in res['derived'] if d.get('error')]
+    bad += [f'  {label(r)}: {f}' for r in res['files'] for f in r['flags'] if f.startswith(('UNREADABLE', 'ANALYSIS FAILED'))]
     bad += [f'  {label(r)}: {r["iso_error"]}' for r in res['files'] if r.get('iso_error')]
     bad += [f'  {n}: {a["emu_strings_error"]}' for n, a in _pe_blocks(res) if a.get('emu_strings_error')]
     bad += [f'  decompile {n} RVA {f["rva"]:#x}: {f["error"]}' for n, a in _pe_blocks(res) for f in a.get('decompiled', []) if 'error' in f]

@@ -12,10 +12,27 @@ attack, what is hidden inside, and where does it connect? It never runs the samp
 - Do not double-click or mount a suspicious ISO or IMG file. `slk` reads it directly.
 - Do not open, ping or look up the addresses you find. That can alert the attacker.
 - Antivirus may delete files from the output folder. That is expected.
+- **On Windows the unpacked files can really run**, so use a separate analysis machine or virtual machine, not
+  your work computer. Files taken out of an image get `_` added to their name, so a double-click does not start them.
+  Do not rename them back.
 
 ## 1. Install
 
-You need Python 3.11 or later and [uv](https://docs.astral.sh/uv/) (`brew install uv`). `slk` is tested on macOS.
+`slk` runs on Windows (64-bit Intel or AMD), macOS and Linux. It needs Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) to install it.
+
+On a Mac:
+
+```bash
+brew install uv
+```
+
+On Windows, in PowerShell. Open a new window afterwards:
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+Then, on any system:
 
 ```bash
 uv tool install git+https://github.com/rudinyu/sideload-kit
@@ -88,7 +105,7 @@ the addresses in its answer with `iocs.csv` before you block anything. What the 
 ## 5. Look deeper (optional)
 
 Decompiling turns a function into readable pseudocode. It runs in an offline virtual machine and needs a Mac with
-Apple silicon. Set it up once:
+Apple silicon. On Windows and Linux this one step is skipped, and everything else works. Set it up once:
 
 ```bash
 brew install ghidra container
@@ -129,6 +146,7 @@ uv tool uninstall sideload-kit
 
 | Message | What to do |
 |---|---|
+| `UNREADABLE, NOT ANALYSED` | Antivirus probably blocked the file. Work in an isolated virtual machine and exclude one sample folder there. Do not turn protection off on a work computer |
 | `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 5 |
 | `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
 | `several inputs are named ...` | Two files share a name. Analyze them separately |

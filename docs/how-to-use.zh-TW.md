@@ -12,10 +12,26 @@
 - 不要雙擊或掛載可疑的 ISO、IMG 檔。`slk` 會直接讀取。
 - 不要開啟、ping 或查詢找到的位址，這可能會驚動攻擊者。
 - 防毒軟體可能會刪除輸出資料夾裡的檔案，這是正常的。
+- **在 Windows 上，解出來的惡意程式真的能執行**，所以請用獨立的分析電腦或虛擬機，不要用平常工作的電腦。
+  從映像檔取出的檔案，檔名後面會加上 `_`，雙擊不會啟動。請不要把檔名改回來。
 
 ## 1. 安裝
 
-需要 Python 3.11 以上，以及 [uv](https://docs.astral.sh/uv/)（`brew install uv`）。`slk` 在 macOS 上測試過。
+`slk` 可以在 Windows（64 位元 Intel 或 AMD）、macOS 和 Linux 上執行。需要 Python 3.11 以上，並用 [uv](https://docs.astral.sh/uv/) 安裝。
+
+Mac：
+
+```bash
+brew install uv
+```
+
+Windows 請在 PowerShell 執行，完成後開一個新視窗：
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+接下來各系統都一樣：
 
 ```bash
 uv tool install git+https://github.com/rudinyu/sideload-kit
@@ -86,7 +102,8 @@ slk skill --install ~/.claude/skills
 
 ## 5. 深入分析（選用）
 
-反編譯可以把函式轉成看得懂的虛擬碼。它在離線的虛擬機裡執行，需要 Apple 晶片的 Mac。只要設定一次：
+反編譯可以把函式轉成看得懂的虛擬碼。它在離線的虛擬機裡執行，需要 Apple 晶片的 Mac。
+在 Windows 和 Linux 上只會略過這一步，其他功能都能用。只要設定一次：
 
 ```bash
 brew install ghidra container
@@ -126,6 +143,7 @@ uv tool uninstall sideload-kit
 
 | 訊息 | 怎麼處理 |
 |---|---|
+| `UNREADABLE, NOT ANALYSED` | 檔案可能被防毒軟體擋住。請在隔離的虛擬機裡操作，只排除一個樣本資料夾。不要在工作用的電腦上關閉防護 |
 | `Skipped: decompilation (...)` | 沙箱還沒準備好，其他結果仍然有效。請看步驟 5 |
 | `is not a PE file` | 這個指令只接受 EXE 或 DLL。映像檔和資料檔請用 `slk analyze` |
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |

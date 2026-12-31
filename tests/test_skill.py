@@ -10,7 +10,7 @@ META = dict(l.split(': ', 1) for l in FRONT.strip().splitlines())
 
 
 def _help(*args):
-    return subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), *args, '--help'], capture_output=True, text=True).stdout
+    return subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), *args, '--help'], capture_output=True, encoding='utf-8').stdout
 
 
 def test_frontmatter_follows_the_spec():
@@ -35,14 +35,14 @@ def test_every_command_in_the_skill_exists():
 
 def test_install(tmp_path):
     dst = tmp_path / 's' / 'sideload-analysis' / 'SKILL.md'
-    assert skill.install(str(tmp_path / 's')).startswith('installed') and dst.read_text() == TEXT
+    assert skill.install(str(tmp_path / 's')).startswith('installed') and dst.read_text(encoding='utf-8') == TEXT
     assert skill.install(str(tmp_path / 's')).startswith('already')
-    dst.write_text('my edits')
+    dst.write_text('my edits', encoding='utf-8')
     with pytest.raises(FileExistsError, match='--force'): skill.install(str(tmp_path / 's'))
-    assert dst.read_text() == 'my edits'
-    assert skill.install(str(tmp_path / 's'), force=True).startswith('replaced') and dst.read_text() == TEXT
+    assert dst.read_text(encoding='utf-8') == 'my edits'
+    assert skill.install(str(tmp_path / 's'), force=True).startswith('replaced') and dst.read_text(encoding='utf-8') == TEXT
 
 
 def test_cli_prints_it():
-    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), 'skill'], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'slk-cli.py'), 'skill'], capture_output=True, encoding='utf-8')
     assert r.stdout == TEXT

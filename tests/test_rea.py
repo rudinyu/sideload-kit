@@ -27,6 +27,9 @@ def test_only_the_decompile_command_is_used():
 
 def test_fails_closed_without_runtime_or_image(monkeypatch, pe64):
     monkeypatch.setattr(rea.subprocess, 'Popen', lambda *a, **k: pytest.fail('ran something outside the sandbox'))
+    monkeypatch.setattr(rea, 'MACOS', False)
+    with pytest.raises(rea.SandboxError, match='needs a Mac'): rea.decompile(pe64, [pe64.base + 0x1030])
+    monkeypatch.setattr(rea, 'MACOS', True)
     monkeypatch.setattr(rea.shutil, 'which', lambda n: None)
     with pytest.raises(rea.SandboxError, match='only runs inside'): rea.decompile(pe64, [pe64.base + 0x1030])
     monkeypatch.setattr(rea.shutil, 'which', lambda n: '/x/' + n)
@@ -65,7 +68,7 @@ def test_report_section_only_when_requested(monkeypatch, tmp_path, fx64_path):
     monkeypatch.setattr(rea, '_run_vm', lambda t, addrs, to: _out((addrs[0], '{"normalized_result":"loader(){}"}')))
     pipeline.decompile_case(res)
     f = res['pe_analysis'][0]['decompiled'][0]
-    assert f['apis'] == ['LoadLibraryA'] and 'loader(){}' in open(f['path']).read()
+    assert f['apis'] == ['LoadLibraryA'] and 'loader(){}' in open(f['path'], encoding='utf-8').read()
     assert '## 5. Decompiled' in report.report_md(res) and f'{f["rva"]:#x}' in report.report_md(res)
     def down(*a): raise rea.SandboxError('no vm')
     monkeypatch.setattr(rea, '_run_vm', down); pipeline.decompile_case(res)

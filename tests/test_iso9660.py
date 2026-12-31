@@ -2,7 +2,7 @@
 and the report pipeline over a case dir holding that image."""
 import csv, os, struct
 import pytest
-from slk import iso9660, pipeline, report
+from slk import iso9660, pipeline, report, winsafe
 
 S = iso9660.SECTOR
 
@@ -104,7 +104,7 @@ def test_extract_writes_files_with_sha256(image, fx64, tmp_path):
     out = iso9660.extract(image['data'], str(tmp_path))
     byp = {f['path']: f for f in out}
     p = byp['Fixture.dll']['out_path']
-    assert p == os.path.join(str(tmp_path), 'iso', 'Fixture.dll') and open(p, 'rb').read() == fx64.data
+    assert p == os.path.join(str(tmp_path), 'iso', winsafe.disk_name('Fixture.dll')) and open(p, 'rb').read() == fx64.data
     assert byp['Fixture.dll']['sha256'] == hashlib.sha256(fx64.data).hexdigest()
     assert open(byp['sub/readme.txt']['out_path'], 'rb').read() == image['files']['sub/readme.txt']
     assert os.path.dirname(byp['sub/readme.txt']['out_path']) == os.path.join(str(tmp_path), 'iso', 'sub')
@@ -123,7 +123,7 @@ def result(image, tmp_path_factory):
     (d / 'image.img').write_bytes(image['data'])
     res = pipeline.run_case(str(d), out)
     md, cs = report.write_report(res, out)
-    return dict(res=res, out=out, md=open(md, encoding='utf-8').read(), csv=list(csv.DictReader(open(cs))))
+    return dict(res=res, out=out, md=open(md, encoding='utf-8').read(), csv=list(csv.DictReader(open(cs, encoding='utf-8'))))
 
 
 def test_pipeline_extracts_iso_and_analyses_files(result, image, fx64):

@@ -55,7 +55,7 @@ def result(case, tmp_path_factory):
     out = str(tmp_path_factory.mktemp('out'))
     res = pipeline.run_case(case['dir'], out)
     md, cs = report.write_report(res, out)
-    return dict(res=res, out=out, md=open(md, encoding='utf-8').read(), csv=list(csv.DictReader(open(cs))))
+    return dict(res=res, out=out, md=open(md, encoding='utf-8').read(), csv=list(csv.DictReader(open(cs, encoding='utf-8'))))
 
 
 def test_report_sections_and_rows(result, fx64):

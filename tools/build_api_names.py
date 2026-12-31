@@ -62,14 +62,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--dry-run', action='store_true', help='print counts only, write nothing')
     a = ap.parse_args(argv)
     new, scanned, failed = collect(a.dir)
-    existing = open(a.out).read().splitlines() if os.path.exists(a.out) else []
+    existing = open(a.out, encoding="utf-8").read().splitlines() if os.path.exists(a.out) else []
     before = len({l.strip() for l in existing if l.strip() and not l.startswith('#')})
     merged = merge_names(existing, new)
     after = len(merged) - sum(1 for l in merged if l.startswith('#'))
     print(f'files scanned: {scanned}  parse failures: {failed}  exports found: {len(new)}')
     print(f'names before: {before}  after: {after}  added: {after - before}')
     if a.dry_run: print('dry run: nothing written'); return 0
-    with open(a.out, 'w') as f: f.write('\n'.join(merged) + '\n')
+    with open(a.out, 'w', encoding='utf-8') as f: f.write('\n'.join(merged) + '\n')
     print('wrote', a.out)
     return 0
 
