@@ -133,7 +133,7 @@ def test_pipeline_extracts_iso_and_analyses_files(result, image, fx64):
     off = image['lbas']['Fixture.dll'] * 2048
     dll = byname['Fixture.dll']
     assert dll['type'] == 'dll' and dll['origin'] == f'image.img:{off:#x}' and dll['image_offset'] == off
-    assert dll['extracted_path'] == os.path.join(result['out'], 'iso_image', 'iso', 'Fixture.dll')
+    assert dll['extracted_path'] == os.path.join(result['out'], 'iso_image', 'iso', winsafe.disk_name('Fixture.dll'))
     assert byname['sub/readme.txt']['type'] == 'data'
     pes = [a for a in res['pe_analysis'] if a.get('origin') == dll['origin']]
     assert pes and any('LoadLibraryA' in s['resolved'].get('fnv1a_lower', []) for s in pes[0]['api_sites'])

@@ -94,7 +94,7 @@ def crypto_rule(name: str, a: dict, case: str) -> str | None:
 def _pe_blocks(res: dict):
     for a in res.get('pe_analysis', []): yield a.get('name') or os.path.basename(a['file']), a
     for d in res.get('derived', []):
-        if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
+        if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']).replace(os.sep, '/'), d['analysis']
 
 def rules_for_case(res: dict, case: str | None = None) -> str:
     """YARA text for a run_case() result: a header comment plus apihash/crypto rules per PE that has material."""

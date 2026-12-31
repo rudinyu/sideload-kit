@@ -96,3 +96,11 @@ def test_iocs_in_drops_oid_like_ipv4():
     assert ('ipv4', '2.5.4.3') not in iocs_in('oid 2.5.4.3 here')
     assert ('ipv4', '6.0.0.0') not in iocs_in('ver 6.0.0.0')
     assert ('ipv4', '203.0.113.93:9090') in iocs_in('c2 203.0.113.93:9090')
+
+
+def test_encrypted_data_is_not_taken_for_code():
+    import random
+    rnd = random.Random(1)                       # fixed seed: the old one-byte rule failed about 1 in 130
+    hits = sum(rainmeter_bin.is_candidate(rnd.randbytes(0x1001)) for _ in range(3000))
+    assert hits <= 3
+    for code in ('5548 8bec', '4053 4883ec20', '4883ec28', '558b ec83'): assert rainmeter_bin.is_candidate(bytes.fromhex(code.replace(' ', '')) + bytes(0x1001))

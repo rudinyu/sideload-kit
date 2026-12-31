@@ -18,6 +18,10 @@ def md_table(rows: list[dict], cols: list[str]) -> str:
     for r in rows: out.append('| ' + ' | '.join(esc(r.get(c, '')) for c in cols) + ' |')
     return '\n'.join(out)
 
+def rel(path: str, res: dict) -> str:
+    """path relative to the output folder, with forward slashes on every system."""
+    return os.path.relpath(path, res['out_dir']).replace(os.sep, '/')
+
 def label(r: dict) -> str:
     """File name as the tables show it: 'name (<image>:<offset>)' for a file extracted from a disk image."""
     return f'{r["file"]} ({r["origin"]})' if r.get('origin') else r['file']
@@ -41,7 +45,7 @@ def files_table(res: dict) -> str:
     rows = [dict(file=label(r), type=r.get('type'), arch=r.get('arch', '-'), size=r['size'], sha256=r['sha256'],
                  entropy=r['entropy'], signature=_sig(r), flags='; '.join(r['flags'])) for r in res['files']]
     for d in res['derived']:
-        rows.append(dict(file=os.path.relpath(d['path'], res['out_dir']) + f' (derived: {d["origin"]})',
+        rows.append(dict(file=rel(d['path'], res) + f' (derived: {d["origin"]})',
                          type='pe-dump' if d.get('mapped') else 'pe-carved', arch=d.get('analysis', {}).get('arch', '-'),
                          size=d.get('size'), sha256=d.get('sha256'), entropy='', signature='-', flags=d.get('error', '')))
     return md_table(rows, ['file', 'type', 'arch', 'size', 'sha256', 'entropy', 'signature', 'flags'])
@@ -49,7 +53,7 @@ def files_table(res: dict) -> str:
 def _pe_blocks(res: dict):
     for a in res['pe_analysis']: yield label(dict(file=a.get('name') or os.path.basename(a['file']), origin=a.get('origin'))), a
     for d in res['derived']:
-        if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
+        if 'analysis' in d: yield rel(d['path'], res), d['analysis']
 
 def entry_points(a: dict, limit: int = 20) -> str:
     """'entry point: VA; exports: name VA, ...': where to start reading (or decompiling) a PE."""
@@ -91,7 +95,7 @@ def config_rows(res: dict) -> list[dict]:
     for f in res['families']:
         p = f.get('parsed')
         if not p: continue
-        src = os.path.relpath(f['config']['path'], res['out_dir']) + f' (inner RVA {f["config"]["rva"]:#x})'
+        src = rel(f['config']['path'], res) + f' (inner RVA {f["config"]["rva"]:#x})'
         for c in p.get('c2', []):
             if c.get('host'): rows.append(dict(kind='c2', value=f'{c["host"]}:{c["port"]} {c["proto"]}', source=src, how='config'))
         for k in ('service_name', 'display_name', 'description', 'install_dir', 'host_exe', 'dll', 'payload', 'group', 'version'):
@@ -120,7 +124,7 @@ def ioc_rows(res: dict) -> list[dict]:
         if r.get('imphash'): add('imphash', r['imphash'], src)
         add('file_name', r['file'], src, '; '.join(r['flags'])[:200])
     for d in res['derived']:
-        src = os.path.relpath(d['path'], res['out_dir'])
+        src = rel(d['path'], res)
         add('sha256', d['sha256'], src, d['origin']); add('md5', d['md5'], src, d['origin'])
         if d.get('analysis', {}).get('imphash'): add('imphash', d['analysis']['imphash'], src)
     kind_map = dict(c2='domain', service_name='service_name', display_name='service_name', host_exe='file_name', dll='file_name', payload='file_name', install_dir='file_name')
@@ -144,7 +148,7 @@ def ioc_rows(res: dict) -> list[dict]:
 def decompiled_table(res: dict) -> str:
     """Section 5 (only with `report --decompile`): one row per decompiled function, code in its own file."""
     rows = [dict(file=name, rva=f'{f["rva"]:#x}', va=f'{f["va"]:x}', apis=', '.join(f['apis']),
-                 code=os.path.relpath(f['path'], res['out_dir']) if 'path' in f else 'ERROR: ' + f['error'])
+                 code=rel(f['path'], res) if 'path' in f else 'ERROR: ' + f['error'])
             for name, a in _pe_blocks(res) for f in a.get('decompiled', [])]
     return md_table(rows, ['file', 'rva', 'va', 'apis', 'code']) if rows else ''
 

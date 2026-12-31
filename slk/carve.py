@@ -18,8 +18,10 @@ def find_pe(data):
         if 0x40 <= lf < 0x1000 and data[o+lf:o+lf+4] == b'PE\0\0': yield o
 
 def looks_like_code_x64(b):
-    """Cheap heuristic: common x64 prologue bytes."""
-    return b[:4] in (b'H\x89\\$', b'H\x8b\xc4', b'L\x8b\xdc', b'H\x81\xec') or b[:3] in (b'H\x83\xec', b'H\x89L', b'H\x89T', b'@SH', b'@UH') or b[:1] in (b'\x55', b'\x40')
+    """Cheap heuristic: common x64 prologue bytes. At least two bytes must fit: a single one (push rbp, a
+    bare REX prefix) took about 1 in 130 encrypted containers for code."""
+    return b[:4] in (b'H\x89\\$', b'H\x8b\xc4', b'L\x8b\xdc', b'H\x81\xec') or b[:3] in (b'H\x83\xec', b'H\x89L', b'H\x89T', b'@SH', b'@UH') or \
+        b[:2] in (b'\x55\x48', b'\x55\x41', b'\x55\x53', b'\x55\x56', b'\x55\x57', b'\x55\x8b', b'@S', b'@U', b'@V', b'@W')
 
 def score_plaintext(b):
     """Lower entropy or recognizable header => higher score."""
