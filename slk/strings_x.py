@@ -3,7 +3,6 @@ import re
 from .disasm import text_instructions, split_functions, engine
 from .emu import Emu
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RIP
 
 PRINT = re.compile(rb'[\x20-\x7e]{5,}')
 
@@ -31,7 +30,8 @@ def emulated_stack_strings(pe, count: int = 50_000, min_len: int = 5, timeout_s:
     """Run every .text function in isolation and harvest strings left on its stack.
 
     Every ``call`` (e8 rel32, ff /2, ff /3 — decided by capstone, not raw bytes) is skipped
-    and rax is set to a fake heap pointer; the first ``ret`` stops the function. Each function
+    and rax/eax is set to a fake heap pointer; the first ``ret`` stops the function. The Emu
+    mode follows ``pe.is64`` (x64 or x86 stack-only calling convention). Each function
     is capped at ``count`` instructions and ``timeout_s`` seconds of wall clock.
     Returns [(function_va, bytes)]; wide strings are prefixed with b'W:'. The VA is the start
     of the function the string was seen in (ImageBase-relative RVA = va - pe.base)."""
@@ -42,7 +42,7 @@ def emulated_stack_strings(pe, count: int = 50_000, min_len: int = 5, timeout_s:
     found = {}
     for f in funcs:
         fa = f[0].address
-        e = Emu(avoid=(pe.base, len(pe.img)))
+        e = Emu(avoid=(pe.base, len(pe.img)), mode='x64' if pe.is64 else 'x86')
         e.map_image(pe.img, pe.base)
         def hook(mu, addr, size, ud, e=e):
             i = by_addr.get(addr)
@@ -50,7 +50,7 @@ def emulated_stack_strings(pe, count: int = 50_000, min_len: int = 5, timeout_s:
                 i = next(iter(md.disasm(e.rd(addr, min(size, 15)), addr)), None)
                 if i is None: return
             if i.mnemonic == 'call':
-                mu.reg_write(UC_X86_REG_RAX, e.HEAP + 0x2000); mu.reg_write(UC_X86_REG_RIP, addr + i.size)
+                mu.reg_write(e.R_AX, e.HEAP + 0x2000); mu.reg_write(e.R_IP, addr + i.size)
             elif i.mnemonic in ('ret', 'retn', 'retf'):
                 mu.emu_stop()
         e.mu.hook_add(UC_HOOK_CODE, hook)

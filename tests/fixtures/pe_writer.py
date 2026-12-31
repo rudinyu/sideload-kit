@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 SECT_ALIGN, FILE_ALIGN = 0x1000, 0x200
 TEXT_RVA, RDATA_RVA, DATA_RVA = 0x1000, 0x2000, 0x3000
 IMAGE_BASE_X64 = 0x180000000
+IMAGE_BASE_X86 = 0x10000000
 
 
 def _align(x: int, a: int) -> int:
@@ -207,16 +208,24 @@ MN_XOR33 = ['push', 'push', 'push', 'sub', 'mov', 'mov', 'call', 'mov', 'xor', '
 EXPECTED_MNEMONICS = {'fnv': MN_FNV, 'xor33': MN_XOR33, 'rot': MN_ROT}
 
 
-def assemble_xor33(fn_rva: int, slots: dict[str, int]) -> bytes:
-    """Resolve the ('call', name) items of XOR33_ITEMS into rip-relative IAT calls at ``fn_rva``."""
+def assemble_calls(items: list, fn_rva: int, slots: dict[str, int], is64: bool = True, base: int = 0) -> bytes:
+    """Resolve ('call', name) items into ``FF 15`` IAT calls for a function placed at ``fn_rva``:
+    rip-relative disp32 on x64, absolute 32-bit address (ImageBase + slot RVA) on x86."""
     out = bytearray()
-    for it in XOR33_ITEMS:
+    for it in items:
         if isinstance(it, tuple):
-            nxt = fn_rva + len(out) + 6
-            out += b'\xff\x15' + struct.pack('<i', slots[it[1]] - nxt)
+            if is64:
+                out += b'\xff\x15' + struct.pack('<i', slots[it[1]] - (fn_rva + len(out) + 6))
+            else:
+                out += b'\xff\x15' + struct.pack('<I', base + slots[it[1]])
         else:
             out += it
     return bytes(out)
+
+
+def assemble_xor33(fn_rva: int, slots: dict[str, int]) -> bytes:
+    """x64 xor33 with rip-relative IAT calls (see assemble_calls)."""
+    return assemble_calls(XOR33_ITEMS, fn_rva, slots, True)
 
 
 def build_x64_fixture() -> Fixture:
@@ -239,6 +248,95 @@ def build_x64_fixture() -> Fixture:
     data = build_pe([(b'.text', tx, 0x60000020), (b'.rdata', rd, 0x40000040), (b'.data', da, 0xC0000040)],
                     IMAGE_BASE_X64, True, dirs)
     return Fixture(data, rvas, IMAGE_BASE_X64)
+
+
+# ---- hand-assembled x86 functions (stdcall/cdecl, args on the stack) ------------------
+CODE_X86_XOR55 = bytes.fromhex(        # xor55(x): return x ^ 0x55          (P1 acceptance test)
+    '8B442404'       # mov eax, [esp+4]
+    '3555000000'     # xor eax, 0x55
+    'C3')            # ret
+MN_X86_XOR55 = ['mov', 'xor', 'ret']
+
+CODE_X86_FNV = bytes.fromhex(          # fnv1a([esp+4]) == TARGET ? 1 : 0   (apihash seed/cmp pair, 32-bit regs)
+    'BEC59D1C81'     # mov esi, 0x811c9dc5
+    '8B4C2404'       # mov ecx, [esp+4]
+    '0FB601'         # loop: movzx eax, byte ptr [ecx]
+    '84C0'           # test al, al
+    '740B'           # je done
+    '31C6'           # xor esi, eax
+    '69F693010001'   # imul esi, esi, 0x1000193
+    '41'             # inc ecx
+    'EBEE'           # jmp loop
+    '81FE2F71BC4D'   # done: cmp esi, 0x4dbc712f
+    '0F94C0'         # sete al
+    '0FB6C0'         # movzx eax, al
+    'C3')            # ret
+MN_X86_FNV = ['mov', 'mov', 'movzx', 'test', 'je', 'xor', 'imul', 'inc', 'jmp', 'cmp', 'sete', 'movzx', 'ret']
+
+# xor33(buf, len) stdcall: tmp = HeapAlloc(GetProcessHeap(), 0, len); memcpy(tmp, buf, len);
+#                           tmp[i] ^= 0x33; memcpy(buf, tmp, len); return len   (ret 8 pops its 2 args)
+# HeapAlloc/GetProcessHeap are stdcall (callee pops), memcpy is cdecl (caller does add esp, 0xc).
+X86_XOR33_ITEMS: list = [
+    bytes.fromhex('53'),             # push ebx
+    bytes.fromhex('56'),             # push esi
+    bytes.fromhex('57'),             # push edi
+    bytes.fromhex('8B5C2410'),       # mov ebx, [esp+0x10]   (buf: 3 pushes + return address)
+    bytes.fromhex('8B742414'),       # mov esi, [esp+0x14]   (len)
+    ('call', 'kernel32.dll!GetProcessHeap'),
+    bytes.fromhex('56'),             # push esi              (dwBytes)
+    bytes.fromhex('6A00'),           # push 0                (dwFlags)
+    bytes.fromhex('50'),             # push eax              (hHeap)
+    ('call', 'kernel32.dll!HeapAlloc'),
+    bytes.fromhex('89C7'),           # mov edi, eax
+    bytes.fromhex('56'),             # push esi
+    bytes.fromhex('53'),             # push ebx
+    bytes.fromhex('57'),             # push edi
+    ('call', 'msvcrt.dll!memcpy'),
+    bytes.fromhex('83C40C'),         # add esp, 0xc
+    bytes.fromhex('31C9'),           # xor ecx, ecx
+    bytes.fromhex('39F1'),           # loop: cmp ecx, esi
+    bytes.fromhex('7307'),           # jae done
+    bytes.fromhex('80340F33'),       # xor byte ptr [edi + ecx], 0x33
+    bytes.fromhex('41'),             # inc ecx
+    bytes.fromhex('EBF5'),           # jmp loop
+    bytes.fromhex('56'),             # done: push esi
+    bytes.fromhex('57'),             # push edi
+    bytes.fromhex('53'),             # push ebx
+    ('call', 'msvcrt.dll!memcpy'),
+    bytes.fromhex('83C40C'),         # add esp, 0xc
+    bytes.fromhex('89F0'),           # mov eax, esi
+    bytes.fromhex('5F'),             # pop edi
+    bytes.fromhex('5E'),             # pop esi
+    bytes.fromhex('5B'),             # pop ebx
+    bytes.fromhex('C20800'),         # ret 8
+]
+MN_X86_XOR33 = ['push', 'push', 'push', 'mov', 'mov', 'call', 'push', 'push', 'push', 'call', 'mov', 'push', 'push',
+                'push', 'call', 'add', 'xor', 'cmp', 'jae', 'xor', 'inc', 'jmp', 'push', 'push', 'push', 'call',
+                'add', 'mov', 'pop', 'pop', 'pop', 'ret']
+EXPECTED_MNEMONICS_X86 = {'xor55': MN_X86_XOR55, 'fnv': MN_X86_FNV, 'xor33': MN_X86_XOR33}
+
+
+def build_x86_fixture() -> Fixture:
+    """Build the x86 (PE32) test DLL at ImageBase 0x10000000. ``rvas`` holds: xor55, fnv, xor33
+    (functions), xor_string, data, plus one 'iat:dll!name' entry per 4-byte IAT slot."""
+    rd = Blob(RDATA_RVA)
+    rvas = {}
+    rvas['xor_string'] = rd.add(bytes(c ^ XOR_KEY for c in XOR_PLAIN) + b'\0')
+    imp = add_imports(rd, {'kernel32.dll': ['HeapAlloc', 'GetProcessHeap'], 'msvcrt.dll': ['memcpy']}, False)
+    for k, v in imp['slots'].items(): rvas['iat:' + k] = v
+    tx = Blob(TEXT_RVA)
+    pad = lambda: tx.add(b'', align=16) if len(tx.buf) % 16 == 0 else tx.add(b'\xcc' * (16 - len(tx.buf) % 16))
+    rvas['xor55'] = tx.add(CODE_X86_XOR55); pad()
+    rvas['fnv'] = tx.add(CODE_X86_FNV); pad()
+    rvas['xor33'] = tx.rva + len(tx.buf)
+    tx.add(assemble_calls(X86_XOR33_ITEMS, rvas['xor33'], imp['slots'], False, IMAGE_BASE_X86)); pad()
+    exp = add_exports(rd, 'fixture32.dll', {'Run': rvas['xor33'], 'Xor55': rvas['xor55']})
+    da = Blob(DATA_RVA)
+    rvas['data'] = da.add(bytes(range(16)) + b'\0' * 16)
+    dirs = {0: exp, 1: imp['dir'], 12: imp['iat']}
+    data = build_pe([(b'.text', tx, 0x60000020), (b'.rdata', rd, 0x40000040), (b'.data', da, 0xC0000040)],
+                    IMAGE_BASE_X86, False, dirs)
+    return Fixture(data, rvas, IMAGE_BASE_X86)
 
 
 if __name__ == '__main__':
