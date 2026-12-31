@@ -18,8 +18,12 @@ def md_table(rows: list[dict], cols: list[str]) -> str:
     for r in rows: out.append('| ' + ' | '.join(esc(r.get(c, '')) for c in cols) + ' |')
     return '\n'.join(out)
 
+def label(r: dict) -> str:
+    """File name as the tables show it: 'name (<image>:<offset>)' for a file extracted from a disk image."""
+    return f'{r["file"]} ({r["origin"]})' if r.get('origin') else r['file']
+
 def triage_md(recs: list[dict]) -> str:
-    rows = [dict(file=r['file'], type=r.get('type'), size=r['size'], sha256=r['sha256'], entropy=r['entropy'],
+    rows = [dict(file=label(r), type=r.get('type'), size=r['size'], sha256=r['sha256'], entropy=r['entropy'],
                  signature=r.get('signature', {}).get('status', '-'), flags='; '.join(r['flags'])) for r in recs]
     return md_table(rows, ['file', 'type', 'size', 'sha256', 'entropy', 'signature', 'flags'])
 
@@ -34,7 +38,7 @@ def _sig(r: dict) -> str:
     return f'{st} ({al})' if al and st != 'unsigned' else st
 
 def files_table(res: dict) -> str:
-    rows = [dict(file=r['file'], type=r.get('type'), arch=r.get('arch', '-'), size=r['size'], sha256=r['sha256'],
+    rows = [dict(file=label(r), type=r.get('type'), arch=r.get('arch', '-'), size=r['size'], sha256=r['sha256'],
                  entropy=r['entropy'], signature=_sig(r), flags='; '.join(r['flags'])) for r in res['files']]
     for d in res['derived']:
         rows.append(dict(file=os.path.relpath(d['path'], res['out_dir']) + f' (derived: {d["origin"]})',
@@ -43,7 +47,7 @@ def files_table(res: dict) -> str:
     return md_table(rows, ['file', 'type', 'arch', 'size', 'sha256', 'entropy', 'signature', 'flags'])
 
 def _pe_blocks(res: dict):
-    for a in res['pe_analysis']: yield os.path.basename(a['file']), a
+    for a in res['pe_analysis']: yield label(dict(file=os.path.basename(a['file']), origin=a.get('origin'))), a
     for d in res['derived']:
         if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
 
@@ -67,9 +71,12 @@ def stages_table(res: dict) -> str:
         if f.get('error'): rows.append(dict(family=f['family'], container=f['source_file'], stage='ERROR', cipher=f['error']))
     for r in res['files']:
         for c in r.get('container_guess', []):      # no driver matched: structure guesses (file offsets)
-            rows.append(dict(family='?', container=r['file'], stage='structure guess',
+            out = '-'
+            if c['kind'] == 'iso9660' and 'iso_extracted' in r:    # the image was opened (slk/iso9660.py)
+                out = f'extracted {r["iso_extracted"]} files' + (f' (error: {r["iso_error"]})' if r.get('iso_error') else '')
+            rows.append(dict(family='?', container=label(r), stage='structure guess',
                              input=f'{r["size"]} bytes, entropy {r["entropy"]}', cipher=container.summary(c),
-                             key_source='-', output='-', location=f'{container.locate(c)} [score {c["score"]:.0f}]'))
+                             key_source='-', output=out, location=f'{container.locate(c)} [score {c["score"]:.0f}]'))
     return md_table(rows, ['family', 'container', 'stage', 'input', 'cipher', 'key_source', 'output', 'location']) if rows else '_no family driver matched, no unknown container_'
 
 def config_rows(res: dict) -> list[dict]:
@@ -101,9 +108,10 @@ def ioc_rows(res: dict) -> list[dict]:
     pkg, rows = res['case'], []
     add = lambda t, v, src, note='': rows.append(dict(indicator_type=t, indicator_value=v, package=pkg, source=src, handling='TLP:AMBER', note=note))
     for r in res['files']:
-        add('sha256', r['sha256'], r['file'], r.get('type', '')); add('md5', r['md5'], r['file'], r.get('type', ''))
-        if r.get('imphash'): add('imphash', r['imphash'], r['file'])
-        add('file_name', r['file'], r['file'], '; '.join(r['flags'])[:200])
+        src = label(r)                                   # extracted files: 'name (<image>:<offset>)'
+        add('sha256', r['sha256'], src, r.get('type', '')); add('md5', r['md5'], src, r.get('type', ''))
+        if r.get('imphash'): add('imphash', r['imphash'], src)
+        add('file_name', r['file'], src, '; '.join(r['flags'])[:200])
     for d in res['derived']:
         src = os.path.relpath(d['path'], res['out_dir'])
         add('sha256', d['sha256'], src, d['origin']); add('md5', d['md5'], src, d['origin'])
