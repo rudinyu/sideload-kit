@@ -4,7 +4,7 @@ import math, collections, struct, re
 def entropy(b):
     if not b: return 0.0
     c = collections.Counter(b); n = len(b)
-    return -sum(v / n * math.log2(v / n) for v in c.values())
+    return -sum(v / n * math.log2(v / n) for v in c.values()) or 0.0     # 'or 0.0' turns -0.0 into 0.0
 
 def entropy_map(b, chunk=0x10000):
     return [(off, round(entropy(b[off:off+chunk]), 2)) for off in range(0, len(b), chunk)]

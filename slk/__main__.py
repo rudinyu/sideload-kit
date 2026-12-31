@@ -7,12 +7,13 @@
   crypto FILE                constant / rotation fingerprint
   xrefs FILE VA              rip-relative references to VA
   carve FILE                 list embedded PEs + entropy map
+  container FILE [--json]    guess an unknown container's structure (XOR'd length table, stub, ISO...)
   report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv
 Family drivers live in families/ (teniodl_db.py, rainmeter_bin.py).
 """
 import sys, json, argparse
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -24,6 +25,7 @@ def main():
     s = sub.add_parser('crypto'); s.add_argument('file'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('xrefs'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0)); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('carve'); s.add_argument('file')
+    s = sub.add_parser('container'); s.add_argument('file'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('report'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True); s.add_argument('--emu-strings', action='store_true'); s.add_argument('--json', action='store_true')
     a = ap.parse_args()
     def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
@@ -59,6 +61,9 @@ def main():
     elif a.cmd == 'carve':
         d = open(a.file, 'rb').read()
         print('entropy map:', carve.entropy_map(d)); print('embedded PEs at:', list(carve.find_pe(d)))
+    elif a.cmd == 'container':
+        cands = container.guess(open(a.file, 'rb').read())
+        print(json.dumps(cands, indent=2) if a.json else container.describe(cands))
     elif a.cmd == 'report':
         res = pipeline.run_case(a.case_dir, a.out, emu_strings=a.emu_strings)
         md, cs = report.write_report(res, a.out)

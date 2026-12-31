@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, sys, hashlib
 from .pe_load import PEImage
-from . import triage, apihash, crypto_id, strings_x, carve
+from . import triage, apihash, crypto_id, strings_x, carve, container
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path: sys.path.insert(0, _ROOT)
@@ -114,7 +114,10 @@ def run_case(case_dir: str, out_dir: str, emu_strings: bool = False) -> dict:
             res['pe_analysis'].append(analyze_pe(path, emu_strings=emu_strings, names=names))
             continue
         drv = families.match(r, path)
-        if drv is None: continue
+        if drv is None:
+            if r.get('type') == 'data':       # unknown container: say what its structure looks like
+                r['container_guess'] = container.guess(open(path, 'rb').read())[:3]
+            continue
         fam = drv.__name__.split('.')[-1]
         try:
             fr = drv.analyze(path, os.path.join(out_dir, fam))

@@ -7,6 +7,7 @@ Every row carries a VA, section+offset or file offset so it can be re-checked.
 """
 from __future__ import annotations
 import csv, os
+from . import container
 
 IOC_COLS = ['indicator_type', 'indicator_value', 'package', 'source', 'handling', 'note']
 
@@ -64,7 +65,12 @@ def stages_table(res: dict) -> str:
     for f in res['families']:
         for s in f.get('stages', []): rows.append(dict(family=f['family'], container=f['source_file'], **s))
         if f.get('error'): rows.append(dict(family=f['family'], container=f['source_file'], stage='ERROR', cipher=f['error']))
-    return md_table(rows, ['family', 'container', 'stage', 'input', 'cipher', 'key_source', 'output', 'location']) if rows else '_no family driver matched_'
+    for r in res['files']:
+        for c in r.get('container_guess', []):      # no driver matched: structure guesses (file offsets)
+            rows.append(dict(family='?', container=r['file'], stage='structure guess',
+                             input=f'{r["size"]} bytes, entropy {r["entropy"]}', cipher=container.summary(c),
+                             key_source='-', output='-', location=f'{container.locate(c)} [score {c["score"]:.0f}]'))
+    return md_table(rows, ['family', 'container', 'stage', 'input', 'cipher', 'key_source', 'output', 'location']) if rows else '_no family driver matched, no unknown container_'
 
 def config_rows(res: dict) -> list[dict]:
     """Config fields + recovered IOCs as uniform rows: kind, value, source (file+offset/RVA), how."""
