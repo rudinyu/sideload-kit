@@ -12,7 +12,9 @@ def disasm(img, start_rva, end_rva, base, is64=True, detail=False):
     return [i for i in md.disasm(bytes(img[start_rva:end_rva]), base + start_rva) if i.id != 0 or not detail]
 
 def text_instructions(pe, detail=False):
-    s = pe.section('.text')
+    """All instructions of .text, or of the first executable section when there is none (packed files)."""
+    s = pe.section('.text') or next((x for x in pe.pe.sections if x.Characteristics & 0x20000000), None)
+    if s is None: return []             # no executable section (resource-only DLL)
     return disasm(pe.img, s.VirtualAddress, s.VirtualAddress + s.Misc_VirtualSize, pe.base, pe.is64, detail)
 
 def split_functions(ins):

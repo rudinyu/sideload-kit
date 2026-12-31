@@ -1,5 +1,6 @@
 """CLI:  slk <cmd> ...   (from a checkout: python3 -I slk-cli.py <cmd> ...)
 
+  analyze PATH [PATH..]      START HERE: files, a folder or a disk image -> all steps below, summary + report
   triage DIR|FILE            classify files (host / side-load DLL / container), signatures, flags
   sig FILE                   Authenticode check only
   apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against slk/data/api_names.txt
@@ -14,15 +15,36 @@
   family NAME FILE -o OUT    run one family driver directly (teniodl_db, rainmeter_bin); options: slk family NAME -h
   build-sandbox              build the VM image used by decompile (once)
 """
-import os, json, argparse
+import os, sys, json, argparse, contextlib
 from . import __version__, families
 from .pe_load import PEImage
 from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea
+
+def analyze(paths: list[str], out: str | None, fast: bool) -> None:
+    """Everything slk can do for the given inputs, then a summary on stdout. Progress goes to stderr.
+    Decompilation runs only if the sandbox is ready; otherwise the summary says why it was skipped."""
+    try: pipeline.case_files(paths)
+    except ValueError as ex: raise SystemExit(f'analyze: {ex}')
+    out = out or os.path.join('out', pipeline.case_name(paths))
+    say = lambda m: print(m, file=sys.stderr, flush=True)
+    skipped = 'emulated strings and decompilation (--fast)' if fast else None
+    with open(os.devnull, 'w') as null, contextlib.redirect_stdout(null):      # drivers narrate on stdout
+        res = pipeline.run_case(paths, out, emu_strings=not fast, progress=lambda n: say(f'analysing {rea.clean(n)}'))
+        if not fast:
+            try: rea.check_available()
+            except rea.SandboxError as ex: skipped = f'decompilation ({ex})'
+            else: say('decompiling loader functions in the sandbox'); pipeline.decompile_case(res)
+        md, cs = report.write_report(res, out)
+    print(report.summary(res))
+    if skipped: print('\nSkipped: ' + skipped)
+    print(f'\nReport: {md}\nIOCs:   {cs}\nYARA:   {os.path.join(out, "rules.yar")}')
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--version', action='version', version=f'slk {__version__}')
     sub = ap.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('analyze'); s.add_argument('paths', nargs='+', metavar='PATH'); s.add_argument('-o', '--out', help='output folder (default out/<name>)')
+    s.add_argument('--fast', action='store_true', help='skip the slow steps: emulated stack strings and decompilation')
     s = sub.add_parser('triage'); s.add_argument('path'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('sig'); s.add_argument('file')
     s = sub.add_parser('apihash'); s.add_argument('file'); s.add_argument('--algo', default='fnv1a_lower'); s.add_argument('--names', help='extra names file')
@@ -39,7 +61,8 @@ def main():
     sub.add_parser('build-sandbox')
     a = ap.parse_args()
     def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
-    if a.cmd == 'triage':
+    if a.cmd == 'analyze': analyze(a.paths, a.out, a.fast)
+    elif a.cmd == 'triage':
         recs = triage.triage_dir(a.path) if os.path.isdir(a.path) else [triage.triage_file(a.path)]
         print(json.dumps(recs, indent=2, ensure_ascii=False) if a.json else report.triage_md(recs))
     elif a.cmd == 'sig':

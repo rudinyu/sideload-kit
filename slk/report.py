@@ -7,7 +7,7 @@ Every row carries a VA, section+offset or file offset so it can be re-checked.
 """
 from __future__ import annotations
 import csv, os
-from . import container, yara_gen
+from . import container, rea, yara_gen
 
 IOC_COLS = ['indicator_type', 'indicator_value', 'package', 'source', 'handling', 'note']
 
@@ -140,6 +140,27 @@ def decompiled_table(res: dict) -> str:
                  code=os.path.relpath(f['path'], res['out_dir']) if 'path' in f else 'ERROR: ' + f['error'])
             for name, a in _pe_blocks(res) for f in a.get('decompiled', [])]
     return md_table(rows, ['file', 'rva', 'va', 'apis', 'code']) if rows else ''
+
+def summary(res: dict) -> str:
+    """The findings worth reading first, for the terminal: flagged files, network indicators, names left
+    by the author, and everything that failed. Control characters from the sample are removed."""
+    out = [f'{res["case"]}: {len(res["files"])} files, {len(res["derived"])} PE files unpacked']
+    flagged = [f'  {label(r)}: {"; ".join(r["flags"])}' for r in res['files'] if r['flags']]
+    if flagged: out += ['', 'Flagged files'] + flagged
+    rows = config_rows(res)
+    c2 = {r['value'].split(':')[0] for r in rows if r['kind'] == 'c2'}
+    for title, kinds in (('Network', ('c2', 'url', 'ipv4', 'domain')), ('Names', ('service_name', 'install_dir', 'pdb', 'mutex'))):
+        got: dict[tuple, str] = {}
+        for r in sorted(rows, key=lambda r: kinds.index(r['kind']) if r['kind'] in kinds else 99):
+            if r['kind'] in kinds and not (r['kind'] == 'domain' and r['value'] in c2): got.setdefault((r['kind'], r['value']), r['source'])
+        if got: out += ['', title] + [f'  {k:<12} {v}   [{s}]' for (k, v), s in got.items()]
+    bad = [f'  {f["source_file"]}: {f["error"]}' for f in res['families'] if f.get('error')]
+    bad += [f'  {os.path.basename(d["path"])}: {d["error"]}' for d in res['derived'] if d.get('error')]
+    bad += [f'  {label(r)}: {r["iso_error"]}' for r in res['files'] if r.get('iso_error')]
+    bad += [f'  {n}: {a["emu_strings_error"]}' for n, a in _pe_blocks(res) if a.get('emu_strings_error')]
+    bad += [f'  decompile {n} RVA {f["rva"]:#x}: {f["error"]}' for n, a in _pe_blocks(res) for f in a.get('decompiled', []) if 'error' in f]
+    if bad: out += ['', 'Incomplete'] + bad
+    return '\n'.join(rea.clean(l) for l in out)
 
 def report_md(res: dict) -> str:
     dec = decompiled_table(res)

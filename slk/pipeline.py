@@ -100,8 +100,27 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
                         how=s['kind']) for s in strs for k, v in iocs_in(s['text'])]
     return rec
 
-def run_case(case_dir: str, out_dir: str, emu_strings: bool = False) -> dict:
-    """Analyse every file in case_dir: triage -> (per PE) apihash/crypto/strings -> (per container with a
+def case_files(paths: list[str]) -> list[str]:
+    """Input files for a case: files as given, folders expanded one level. Raises ValueError when there
+    is nothing to analyse or two inputs share a name (their outputs and report rows would mix)."""
+    files = []
+    for p in paths:
+        if os.path.isdir(p): files += triage.list_files(p)
+        elif os.path.isfile(p): files.append(p)
+        else: raise ValueError(f'no such file or folder: {p}')
+    if not files: raise ValueError('no files to analyse in ' + ', '.join(paths))
+    names = [os.path.basename(f) for f in files]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup: raise ValueError('several inputs are named ' + ', '.join(dup))
+    return files
+
+def case_name(paths: list[str]) -> str:
+    """Folder name, or the first file's name without its extension."""
+    p = os.path.abspath(paths[0])
+    return os.path.basename(p) if os.path.isdir(p) else os.path.splitext(os.path.basename(p))[0]
+
+def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False, progress=lambda name: None) -> dict:
+    """Analyse every file in case_dir (a folder, a file, or a list of them): triage -> (per PE) apihash/crypto/strings -> (per container with a
     matching family driver) driver.analyze into out_dir/<family>/ -> the same static pass over every
     carved or dumped PE. An ISO 9660 image (.img/.iso, 'CD001' at 0x8001) is extracted to
     out_dir/iso_<image-stem>/iso/ and its files go through the same chain as inputs, tagged with
@@ -109,14 +128,16 @@ def run_case(case_dir: str, out_dir: str, emu_strings: bool = False) -> dict:
     write_report for the files it becomes."""
     os.makedirs(out_dir, exist_ok=True)
     names = apihash.load_names()
-    recs = triage.triage_dir(case_dir)
-    res = dict(case=os.path.basename(os.path.normpath(case_dir)), case_dir=case_dir, out_dir=out_dir,
+    paths = [case_dir] if isinstance(case_dir, str) else list(case_dir)
+    res = dict(case=case_name(paths), case_dir=', '.join(paths), out_dir=out_dir,
                files=[], pe_analysis=[], families=[], derived=[])
-    for r in recs:
-        path = os.path.join(case_dir, r['file'])
+    for path in case_files(paths):
+        progress(os.path.basename(path))
+        r = triage.triage_file(path)
         res['files'].append(r)
         if r.get('type') == 'data' and iso9660.is_iso(open(path, 'rb').read()):
             for er, epath, eout in _extract_iso(r, path, out_dir):
+                progress(f'{r["file"]}: {er["file"]}')
                 res['files'].append(er)
                 _analyze_file(res, er, epath, eout, emu_strings, names)
             continue
@@ -152,7 +173,8 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
     drv_out/<family>/) and the static pass over what it derived, else a container structure guess."""
     origin = r.get('origin')
     if r.get('type') in ('exe', 'dll'):
-        res['pe_analysis'].append(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin))
+        try: res['pe_analysis'].append(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin))
+        except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
         return
     drv = families.match(r, path)
     if drv is None:
@@ -160,10 +182,12 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
             r['container_guess'] = container.guess(open(path, 'rb').read())[:3]
         return
     fam = drv.__name__.split('.')[-1]
-    try:
-        fr = drv.analyze(path, os.path.join(drv_out, fam))
-    except SystemExit as ex:                      # drivers raise SystemExit on 'not found'
-        fr = dict(family=fam, container=path, error=str(ex), stages=[])
+    used, fam_out, n = {f['out'] for f in res['families']}, os.path.join(drv_out, fam), 2
+    while fam_out in used: fam_out = os.path.join(drv_out, f'{fam}_{n}'); n += 1     # second container of a family
+    try: fr = drv.analyze(path, fam_out)
+    except (SystemExit, Exception) as ex:         # drivers raise SystemExit on 'not found'
+        fr = dict(family=fam, container=path, error=str(ex) or type(ex).__name__, stages=[])
+    fr['out'] = fam_out
     fr['source_file'] = r['file'] + (f' ({origin})' if origin else '')
     res['families'].append(fr)
     for d in derived_pes(fr):

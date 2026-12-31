@@ -55,5 +55,9 @@ def triage_file(path):
         rec['flags'].append('unsigned DLL carrying version info')
     return rec
 
+def list_files(d: str) -> list[str]:
+    """Files directly inside d, sorted, without Finder's .DS_Store."""
+    return [os.path.join(d, f) for f in sorted(os.listdir(d)) if f != '.DS_Store' and os.path.isfile(os.path.join(d, f))]
+
 def triage_dir(d):
-    return [triage_file(os.path.join(d, f)) for f in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d, f))]
+    return [triage_file(p) for p in list_files(d)]

@@ -7,6 +7,8 @@ name = "sideload-kit"
 description = "Static analysis and minimal emulation toolkit for DLL side-loading chains"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["pefile>=2023.2.7", "capstone>=5.0", "unicorn>=2.0"]
 dynamic = ["version"]
 

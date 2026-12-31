@@ -56,7 +56,9 @@ def emulated_stack_strings(pe, count: int = 50_000, min_len: int = 5, timeout_s:
         e.mu.hook_add(UC_HOOK_CODE, hook)
         try: e.run_function(fa, [e.HEAP + 0x1000] * 4, count=count, timeout=int(timeout_s * 1_000_000))
         except Exception: pass
-        stk = e.rd(e.STACK, e.STACK_SZ)
+        # only the touched part: regex over 4 MB of untouched zeros was >90% of the run time. The one
+        # zero put back completes the last UTF-16 character.
+        stk = e.rd(e.STACK, e.STACK_SZ).strip(b'\0') + b'\0'
         for m in PRINT.finditer(stk):
             s = m.group()
             if len(s) >= min_len and s not in found: found[s] = fa

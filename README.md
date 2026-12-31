@@ -31,6 +31,18 @@ python3 -I slk-cli.py <cmd> ...                            # same as `slk <cmd> 
 python3 -I -m pytest
 ```
 
+## Quick start
+```
+slk analyze suspicious.img                     # a file, several files, a folder, or an ISO / IMG image
+slk analyze samples/case1/ -o out/case1/       # default output: out/<name>/
+slk analyze samples/case1/ --fast              # skip emulated stack strings and decompilation
+```
+It runs every step below, prints the findings worth reading first (flagged files, network indicators, names
+left by the author, anything that failed) and writes `report.md`, `iocs.csv` and `rules.yar`. Expect about a
+minute per case. Decompilation needs `slk build-sandbox` once; without it that step is skipped and the
+summary says so. An address in the summary is a lead, not a verdict: legitimate host files carry their
+vendor's domains too, so check the source given next to it.
+
 ## Layout
 ```
 slk/_entry.py             the installed `slk` command: restarts under python -I
@@ -170,3 +182,8 @@ unhandled API; give every finding an RVA so someone else can check it.
   `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
+
+## License
+[MIT](LICENSE). The dependencies are installed separately and keep their own licenses: pefile (MIT),
+Capstone (BSD), Unicorn (GPLv2), and for the optional sandbox REA (MIT) and Ghidra (Apache-2.0). If you
+redistribute a bundle that includes Unicorn, its GPLv2 terms apply to that bundle.
