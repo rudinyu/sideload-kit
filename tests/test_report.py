@@ -86,13 +86,13 @@ def test_iocs_csv(result, case):
 
 def test_iocs_in_filters():
     assert pipeline.iocs_in('connect wss://c2.example.buzz:8443/ws now') == [('url', 'wss://c2.example.buzz:8443/ws')]
-    assert ('ipv4', '112.213.111.93:9090') in pipeline.iocs_in('srv 112.213.111.93:9090')
+    assert ('ipv4', '203.0.113.93:9090') in pipeline.iocs_in('srv 203.0.113.93:9090')
     assert pipeline.iocs_in('127.0.0.1 and 1.2.3 and client.pdb') == []
-    assert pipeline.iocs_in(r'D:\VS-\BlueBerry\bin\client.pdb') == [('pdb', r'D:\VS-\BlueBerry\bin\client.pdb')]
+    assert pipeline.iocs_in(r'D:\VS-\Example\bin\client.pdb') == [('pdb', r'D:\VS-\Example\bin\client.pdb')]
 
 
 def test_iocs_in_drops_oid_like_ipv4():
     from slk.pipeline import iocs_in
     assert ('ipv4', '2.5.4.3') not in iocs_in('oid 2.5.4.3 here')
     assert ('ipv4', '6.0.0.0') not in iocs_in('ver 6.0.0.0')
-    assert ('ipv4', '112.213.111.93:9090') in iocs_in('c2 112.213.111.93:9090')
+    assert ('ipv4', '203.0.113.93:9090') in iocs_in('c2 203.0.113.93:9090')

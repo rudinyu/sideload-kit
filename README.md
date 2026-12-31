@@ -6,6 +6,8 @@ Nothing is ever executed natively: samples are parsed with `pefile`, disassemble
 with `capstone`, and only the *decryption / unpacking* routines are run inside
 `unicorn` with every API served by Python. An unhandled API stops emulation.
 
+**How to use it: [English](docs/how-to-use.md) | [繁體中文](docs/how-to-use.zh-TW.md)**
+
 Built from two real cases (Dec 2026):
 * **TenioDL chain** — valid-signed Tencent `TenioDL.exe` + tampered `TenioDL_core.dll`
   (FNV-1a API hashing, modified ChaCha, PoolParty injection) + `zymophore.db` → Gh0st "BlueBerry" RAT.
@@ -56,8 +58,8 @@ slk skill                              # print the guide
 * **Chat only, no shell**: run `slk analyze` yourself, then give the chat the printed guide and `report.md`.
   That sends the case details to that service.
 
-An installed copy does not update itself: after `uv tool upgrade`, run `slk skill --install` again. A copy you
-edited is kept unless you add `--force`.
+An installed copy does not update itself: after `uv tool upgrade`, run `slk skill --install --force`. Without
+`--force`, a copy that differs (older, or edited by you) is kept.
 
 ## Layout
 ```

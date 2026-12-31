@@ -1,0 +1,136 @@
+# How to use slk
+
+English | [繁體中文](how-to-use.zh-TW.md)
+
+`slk` answers three questions about a suspicious Windows file, folder or disk image: is it a DLL side-loading
+attack, what is hidden inside, and where does it connect? It never runs the sample.
+
+## Before you start
+
+- **Treat every sample as live malware**, and the output folder too: it holds the unpacked payloads.
+- Work outside Dropbox, OneDrive, iCloud and git folders, so nothing is synced or shared by accident.
+- Do not double-click or mount a suspicious ISO or IMG file. `slk` reads it directly.
+- Do not open, ping or look up the addresses you find. That can alert the attacker.
+- Antivirus may delete files from the output folder. That is expected.
+
+## 1. Install
+
+You need Python 3.11 or later and [uv](https://docs.astral.sh/uv/) (`brew install uv`). `slk` is tested on macOS.
+
+```bash
+uv tool install git+https://github.com/rudinyu/sideload-kit
+slk --version
+```
+
+If the shell cannot find `slk`, run `uv tool update-shell` and open a new terminal.
+
+## 2. Analyze
+
+Give it everything that arrived together: the EXE, the DLL and the data file, or the whole image.
+
+```bash
+slk analyze suspicious.img
+slk analyze case1/
+slk analyze setup.exe helper.dll data.bin -o out/case1
+```
+
+A case takes about a minute. Results go to `out/<name>/` in the current folder unless you pass `-o`.
+`--fast` is quicker but can miss addresses that are assembled in code, so do not rely on it for a verdict.
+
+## 3. Read the result
+
+This is the summary of a real case. The addresses are written with `[.]` here so that nobody clicks them.
+
+```
+teniodl: 2 files, 1 PE files unpacked
+
+Flagged files
+  TenioDL_core.dll: SIGNED BUT TAMPERED; export RVA outside .text
+  zymophore.db: encrypted/compressed container (entropy>7.9)
+
+Network
+  ipv4         112[.]213[.]111[.]93   [teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
+  domain       p2pupdate[.]gamedl[.]qq[.]com   [TenioDL_core.dll file offset 0x52250]
+```
+
+- **Flagged files:** the DLL was changed after it was signed, and the data file is encrypted.
+- **Network:** the text in brackets says where each address was found, and that decides what it means. The first
+  was hidden in the unpacked payload: a strong lead. The second is in a tampered copy of a Tencent DLL and looks
+  like the vendor's own update server: check before blocking it.
+- **Incomplete** or **Skipped**, if shown, lists what could not be checked.
+
+An empty result does not mean the file is safe. It can be a family `slk` does not know.
+
+| File | Use |
+|---|---|
+| `report.md` | The full report, with the position of every finding |
+| `iocs.csv` | Hashes and addresses for blocking and searching. Copy values from here, not by hand |
+| `rules.yar` | A draft YARA rule. Test it on clean files first |
+| Other folders | Unpacked payloads and pseudocode. Handle as malware |
+
+## 4. Let an AI do the follow-up (optional)
+
+`slk` includes a guide for AI agents. Install it once:
+
+```bash
+slk skill --install
+slk skill --install ~/.claude/skills
+```
+
+The first command covers agents that read the shared folder `~/.agents/skills`, such as Codex, Gemini CLI and
+GitHub Copilot. The second is for Claude Code. Then open a new chat and ask:
+
+> Is this image malicious, and what is its C2 address and port? /path/to/suspicious.img
+
+If the agent does not pick up the guide, tell it: "run `slk skill` and follow it". AI can make mistakes, so compare
+the addresses in its answer with `iocs.csv` before you block anything. What the agent reads is sent to its provider.
+
+## 5. Look deeper (optional)
+
+Decompiling turns a function into readable pseudocode. It runs in an offline virtual machine and needs a Mac with
+Apple silicon. Set it up once:
+
+```bash
+brew install ghidra container
+container system start
+slk build-sandbox
+```
+
+After that, `slk analyze` decompiles the main loader functions by itself. To find the port in the case above,
+decompile the function named in the summary:
+
+```bash
+slk decompile out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x140003680
+```
+
+The pseudocode stores `0x2382` next to the address, which is 9090 in decimal. `xrefs` shows what uses it:
+
+```bash
+slk xrefs out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x14003e130
+```
+
+Run `slk --help` for the other commands.
+
+## Update and uninstall
+
+```bash
+uv tool upgrade sideload-kit
+slk skill --install --force
+slk skill --install ~/.claude/skills --force
+```
+
+`--force` replaces the installed guide, including any changes you made to it. To remove the tool:
+
+```bash
+uv tool uninstall sideload-kit
+```
+
+## Problems
+
+| Message | What to do |
+|---|---|
+| `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 5 |
+| `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
+| `several inputs are named ...` | Two files share a name. Analyze them separately |
+| `exists and differs; use --force` | An older or edited guide is installed. Add `--force` to replace it |
+| `no Ghidra at ...` | Install Ghidra, or set `GHIDRA_INSTALL_DIR` to its folder |
