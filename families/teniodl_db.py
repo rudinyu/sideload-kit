@@ -44,19 +44,50 @@ def parse_container(d, hdr_xor=0xaa):
     for s in sizes: blobs.append(d[off:off+s]); off += s
     return sizes, blobs, d[off:]
 
+CIPHER_DESC = 'ChaCha-variant 12 rounds rot 16/11/8/5 ctr=index+1'
+
+def is_candidate(raw: bytes) -> bool:
+    """Byte-level test for this container: not a PE, and the first 16 bytes XOR 0xAA decode to four
+    little-endian sizes that are all > 0 and sum to at most the file length (header excluded)."""
+    if len(raw) < 16 + 4 or raw[:2] == b'MZ': return False
+    sizes = struct.unpack('<4I', bytes(c ^ 0xaa for c in raw[:16]))
+    return all(s > 0 for s in sizes) and sum(sizes) <= len(raw) - 16
+
+def analyze(container_path: str, out_dir: str, ctr_search: int = 8, **cipher_kw) -> dict:
+    """Decrypt every blob of a zymophore.db-style container into ``out_dir``.
+
+    Each blob tries counters 0..ctr_search-1 and keeps the one whose first 512 bytes score most
+    like plaintext. Writes blobN.bin and carves every embedded PE to blobN_pe_<offset>.pe_
+    (offset = byte offset inside the decrypted blob). cipher_kw (key=, nonce=, consts=) override
+    the loader literals. Returns a JSON-friendly dict: family, container, header_xor, sizes,
+    trailer_len, blobs=[{index, size, ctr, entropy, path, offset (file offset of the blob in the
+    container), pes=[{offset, path}]}], stages=[rows for the decryption-stage table]."""
+    d = open(container_path, 'rb').read(); os.makedirs(out_dir, exist_ok=True)
+    sizes, blobs, trailer = parse_container(d)
+    res = dict(family='teniodl_db', container=container_path, header_xor=0xaa, sizes=list(sizes),
+               trailer_len=len(trailer), blobs=[], stages=[])
+    off = 16
+    for i, b in enumerate(blobs):
+        best = max(range(ctr_search), key=lambda c: score_plaintext(decrypt(b[:512], c, **cipher_kw)))
+        o = decrypt(b, best, **cipher_kw)
+        p = os.path.join(out_dir, f'blob{i}.bin'); open(p, 'wb').write(o)
+        pes = [dict(offset=po, path=os.path.join(out_dir, f'blob{i}_pe_{po}.pe_')) for po in find_pe(o)]
+        for pe in pes: open(pe['path'], 'wb').write(o[pe['offset']:])
+        res['blobs'].append(dict(index=i, size=len(o), ctr=best, entropy=round(entropy(o), 2), path=p, offset=off, pes=pes))
+        res['stages'].append(dict(stage=f'blob{i} decrypt', input=f'{os.path.basename(container_path)}+{off:#x} ({len(b)} bytes)',
+                                  cipher=CIPHER_DESC, key_source='literal in loader (KEY/NONCE/CONSTS)',
+                                  output=p, location=f'ctr={best}; PE at ' + (', '.join(f'+{x["offset"]:#x}' for x in pes) or '-')))
+        off += len(b)
+    return res
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('db'); ap.add_argument('-o', '--out', default='out_db')
     ap.add_argument('--ctr-search', type=int, default=8, help='try counters 0..N-1 per blob and keep the best')
     a = ap.parse_args()
-    d = open(a.db, 'rb').read(); os.makedirs(a.out, exist_ok=True)
-    sizes, blobs, trailer = parse_container(d)
-    print('sizes', sizes, 'trailer', len(trailer), 'bytes')
-    for i, b in enumerate(blobs):
-        best = max(range(a.ctr_search), key=lambda c: score_plaintext(decrypt(b[:512], c)))
-        o = decrypt(b, best)
-        p = os.path.join(a.out, f'blob{i}.bin'); open(p, 'wb').write(o)
-        pes = list(find_pe(o))
-        print(f'blob{i}: {len(o)} bytes ctr={best} entropy={entropy(o):.2f} embedded PE at {pes or "-"} -> {p}')
-        for po in pes:
-            pp = os.path.join(a.out, f'blob{i}_pe_{po}.pe_'); open(pp, 'wb').write(o[po:]); print('   carved', pp)
+    r = analyze(a.db, a.out, a.ctr_search)
+    print('sizes', tuple(r['sizes']), 'trailer', r['trailer_len'], 'bytes')
+    for b in r['blobs']:
+        pes = [x['offset'] for x in b['pes']]
+        print(f'blob{b["index"]}: {b["size"]} bytes ctr={b["ctr"]} entropy={b["entropy"]:.2f} embedded PE at {pes or "-"} -> {b["path"]}')
+        for x in b['pes']: print('   carved', x['path'])
 if __name__ == '__main__': main()

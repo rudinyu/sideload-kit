@@ -28,16 +28,22 @@ def find_resolver(d: bytes, window: int = 0x1000) -> tuple[int | None, int | Non
     if not callers: return None, hashfn
     return fstart(callers[0]), hashfn
 
+def is_candidate(raw: bytes) -> bool:
+    """Byte-level test for this container: not a PE and starts with x64 code (the ror13 stub)."""
+    from slk.carve import looks_like_code_x64
+    return len(raw) > 0x1000 and raw[:2] != b'MZ' and looks_like_code_x64(raw[:8])
+
 def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_off: int | None = None,
-           window: int = 0x1000) -> tuple[str, int]:
+           window: int = 0x1000) -> dict:
     """Emulate the BIN's stub until it calls the inner DLL entry and dump that image.
     entry_off / resolver_off are file offsets into the BIN (default: 0 and auto-detected).
-    Returns (dump_path, inner_base_va)."""
+    Returns {path, base (VA the inner image was mapped at by the stub), entry (VA), size,
+    imports_resolved, resolver_off, hashfn_off, entry_off} — all offsets are BIN file offsets."""
     d = open(bin_path, 'rb').read()
     BIN = 0x10000000
     e = Emu(); e.map_image(d, BIN)
     names = load_names()
-    resolver = resolver_off
+    resolver, hashfn = resolver_off, None
     if resolver is None:
         resolver, hashfn = find_resolver(d, window)
         print(f'ror13 resolver detected at BIN offset {resolver:#x}' if resolver is not None else 'ror13 resolver NOT detected',
@@ -73,11 +79,16 @@ def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_o
     img = e.rd(base, alloc[0] + alloc[1] - base)
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, 'inner_mapped.bin'); open(p, 'wb').write(img)
+    nimp = len([n for n in e.names.values() if not n.startswith('hmod')])
     print(f'inner DLL mapped at {base:#x}, entry {state["entry"]:#x}, {len(img)} bytes -> {p}')
-    print('imports resolved by stub:', len([n for n in e.names.values() if not n.startswith('hmod')]))
-    return p, base
+    print('imports resolved by stub:', nimp)
+    return dict(path=p, base=base, entry=state['entry'], size=len(img), imports_resolved=nimp,
+                resolver_off=resolver, hashfn_off=hashfn, entry_off=entry_off or 0)
 
-def decrypt_config(mapped_path, base, out_dir, cfg_len=0xa94):
+def decrypt_config(mapped_path: str, base: int, out_dir: str, cfg_len: int = 0xa94) -> tuple[bytes, dict]:
+    """Find the config blob (xref of 'cmp rdx, cfg_len') in the mapped inner DLL and emulate only its
+    decrypt routine with heap/memcpy imports served in Python. Returns (plaintext, info) where info =
+    {rva (config blob RVA), len, decrypt_entry_va, decrypt_entry_rva, imports_hit, path, entropy}."""
     pe = PEImage(mapped_path, mapped=True, base=base)
     ins = text_instructions(pe)
     # locate: 'cmp rdx, 0xa94' near a 'lea rax,[rip+X]' pointing into .data  => config blob
@@ -101,9 +112,11 @@ def decrypt_config(mapped_path, base, out_dir, cfg_len=0xa94):
     out = e.rd(buf, cfg_len)
     print('imports hit:', sorted(set(e.calls)), 'entropy %.2f' % entropy(out))
     p = os.path.join(out_dir, 'config_dec.bin'); open(p, 'wb').write(out)
-    return out
+    return out, dict(rva=cfg_rva, len=cfg_len, decrypt_entry_va=dec_va, decrypt_entry_rva=dec_va - pe.base,
+                     imports_hit=sorted(set(e.calls)), path=p, entropy=round(entropy(out), 2))
 
-def parse_config(d):
+def parse_config(d: bytes) -> dict:
+    """Split the decrypted 0xA94-byte config into fields (offsets are into the plaintext blob)."""
     def cs(o, n=256): return d[o:o+n].split(b'\0')[0].decode(errors='replace')
     def ws(o, n=256): return d[o:o+n*2].decode('utf-16le', errors='replace').split('\0')[0]
     cfg = dict(c2=[], group=ws(0x430), version=ws(0x630), service_name=ws(0x670), display_name=ws(0x6D4),
@@ -113,13 +126,32 @@ def parse_config(d):
         cfg['c2'].append(dict(host=cs(o), port=struct.unpack_from('<H', d, o+0x100)[0], proto=ws(o+0x102, 4)))
     return cfg
 
+def analyze(container_path: str, out_dir: str, entry_off: int | None = None, resolver_off: int | None = None,
+            window: int = 0x1000) -> dict:
+    """unpack -> decrypt_config -> parse_config as one call (what main() does). Returns a JSON-friendly
+    dict: family, container, resolver_off/hashfn_off (BIN file offsets), inner={path, base, entry, size,
+    imports_resolved}, config={rva, len, decrypt_entry_va, decrypt_entry_rva, imports_hit, path},
+    parsed=parse_config(...), stages=[rows for the decryption-stage table]."""
+    u = unpack(container_path, out_dir, entry_off=entry_off, resolver_off=resolver_off, window=window)
+    cfg, ci = decrypt_config(u['path'], u['base'], out_dir)
+    name = os.path.basename(container_path)
+    stages = [dict(stage='stub unpack (inner DLL)', input=f'{name}+{u["entry_off"]:#x}',
+                   cipher='ror13-hashed stub, emulated to its "call rax" into the inner image',
+                   key_source=f'resolver @ {name}+{u["resolver_off"]:#x}', output=u['path'],
+                   location=f'mapped at {u["base"]:#x}, entry {u["entry"]:#x}, {u["imports_resolved"]} imports'),
+              dict(stage='config decrypt', input=f'inner RVA {ci["rva"]:#x} ({ci["len"]:#x} bytes)',
+                   cipher=f'routine at inner RVA {ci["decrypt_entry_rva"]:#x} emulated; imports: ' + ', '.join(ci['imports_hit']),
+                   key_source='inside the routine', output=ci['path'], location=f'entropy {ci["entropy"]:.2f}')]
+    return dict(family='rainmeter_bin', container=container_path, resolver_off=u['resolver_off'], hashfn_off=u['hashfn_off'],
+                inner={k: u[k] for k in ('path', 'base', 'entry', 'size', 'imports_resolved')},
+                config=ci, parsed=parse_config(cfg), stages=stages)
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('bin'); ap.add_argument('-o', '--out', default='out_rainmeter')
     ap.add_argument('--resolver-off', type=lambda x: int(x, 0), help='BIN file offset of the ror13 resolver (skip detection)')
     ap.add_argument('--entry-off', type=lambda x: int(x, 0), help='BIN file offset to start emulating at (default 0)')
     ap.add_argument('--window', type=lambda x: int(x, 0), default=0x1000, help='bytes scanned for the ror13 stub')
     a = ap.parse_args()
-    p, base = unpack(a.bin, a.out, entry_off=a.entry_off, resolver_off=a.resolver_off, window=a.window)
-    cfg = decrypt_config(p, base, a.out)
-    import json; print(json.dumps(parse_config(cfg), ensure_ascii=False, indent=2))
+    r = analyze(a.bin, a.out, entry_off=a.entry_off, resolver_off=a.resolver_off, window=a.window)
+    import json; print(json.dumps(r['parsed'], ensure_ascii=False, indent=2))
 if __name__ == '__main__': main()

@@ -19,7 +19,7 @@ def find_pe(data):
 
 def looks_like_code_x64(b):
     """Cheap heuristic: common x64 prologue bytes."""
-    return b[:4] in (b'H\x89\\$', b'H\x83\xec', b'H\x8b\xc4', b'L\x8b\xdc', b'H\x81\xec') or b[:3] in (b'H\x89L', b'H\x89T', b'@SH', b'@UH') or b[:1] in (b'\x55', b'\x40')
+    return b[:4] in (b'H\x89\\$', b'H\x8b\xc4', b'L\x8b\xdc', b'H\x81\xec') or b[:3] in (b'H\x83\xec', b'H\x89L', b'H\x89T', b'@SH', b'@UH') or b[:1] in (b'\x55', b'\x40')
 
 def score_plaintext(b):
     """Lower entropy or recognizable header => higher score."""
