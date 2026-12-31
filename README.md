@@ -15,8 +15,11 @@ Built from two real cases (Dec 2026):
 ## Install
 ```
 pip install -r requirements.txt       # pefile capstone unicorn ; openssl CLI optional (cert subjects)
+pip install -r requirements-dev.txt   # pytest (tests use hand-built PE fixtures, no real samples)
+python3 -I -m pytest
 ```
-Always run with `python3 -I` and keep samples in their own directory.
+Always run with `python3 -I` and keep samples in their own directory (`samples/<case>/`, gitignored;
+outputs go to `out/<case>/`, also gitignored).
 
 ## Layout
 ```
@@ -25,15 +28,23 @@ slk/pe_load.py        M0  PEImage: files AND memory-dumped images (mapped=True, 
 slk/disasm.py         M0  capstone helpers: xrefs_to(), split_functions(), rip_target()
 slk/triage.py         M1  classify host / side-load DLL / container, flags
 slk/authenticode.py   M2  Authenticode hash recompute vs. declared digest (valid / tampered / unsigned)
-slk/apihash.py        M3  pluggable hash algos (fnv1a_lower, ror13, djb2, crc32...), seed/cmp scanner
+slk/der.py            M2  minimal DER walker: pulls digest + algorithm out of SpcIndirectDataContent
+slk/apihash.py        M3  pluggable hash algos (fnv1a_lower, ror13, djb2, crc32...), seed/cmp scanner,
+                          cached resolve() (one hash table per algo+seed+dictionary)
 slk/strings_x.py      M4  single-byte XOR brute force; per-function Unicorn stack-string recovery
 slk/crypto_id.py      M5  constants + rotate statistics → "ChaCha variant 16/11/8/5" style hints
-slk/emu.py            M6  Emu: run_function()/run_until(), built-in handlers, hash-based resolver hook
+slk/emu.py            M6  Emu(mode='x64'|'x86'): run_function()/run_until(), built-in handlers
 slk/carve.py          M7  entropy, embedded-PE carving, plaintext scoring
-slk/report.py             markdown tables + IOC CSV
+slk/container.py      M7  guess an unknown container's structure (XOR'd length table, stub, ISO)
+slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
+slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
+slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
+families/__init__.py      DRIVERS + match(): picks a driver by the container's bytes, not its name
 families/teniodl_db.py    zymophore.db container: header XOR 0xAA, 4 blobs, ChaCha-variant, ctr=index+1
 families/rainmeter_bin.py Rainmeter.bin: emulate ror13 stub → dump inner DLL → emulate config decrypt → parse
-data/api_names.txt        export-name dictionary for hash resolution (extend freely; Zw twins auto-added)
+data/api_names.txt        export-name dictionary for hash resolution (extend with tools/build_api_names.py)
+tools/build_api_names.py  harvest export names from a System32 copy into data/api_names.txt
+tests/                    pytest suite; tests/fixtures/pe_writer.py builds x64 + x86 DLLs from bytes
 ```
 
 ## Workflow (what the modules give you, in order)
@@ -47,8 +58,47 @@ python3 -I families/teniodl_db.py samples/case1/payload.db -o out/case1
 python3 -I slk-cli.py carve   out/case1/blob3.bin        # embedded PE?
 python3 -I slk-cli.py strings out/case1/blob3_pe_4841.pe_ --emu   # XOR tables + stack strings (C2, keys, CLSIDs)
 python3 -I families/rainmeter_bin.py samples/case2/Rainmeter.bin -o out/case2
+python3 -I slk-cli.py container samples/case3/unknown.dat   # no driver yet? guess the layout first
 ```
 For a dump from memory: add `--mapped --base 0x180000000` to `apihash/strings/crypto/xrefs`.
+
+### One-shot report
+```
+python3 -I slk-cli.py report samples/case1/ -o out/case1/          # add --emu-strings for stack strings (slow)
+python3 -I slk-cli.py yara   samples/case1/ -o out/case1/          # only rules.yar
+```
+`report` runs triage → sig → apihash → crypto → the matching family driver (`families.match` decides
+by the container's bytes) → strings on every input, carved and dumped PE, and writes to `out/case1/`:
+* `report.md` — 1. files (hashes, signature + digest algo, flags), 2. loader API sequence
+  (VA / RVA / seed / target / resolved name per site, with the crypto hints), 3. decryption stages
+  (per driver: input offset, cipher, key source, output; unknown containers get `structure guess`
+  rows from `slk/container.py`), 4. config / IOCs (C2, service names, paths, pdb, mutex, CLSID,
+  each with section+offset, file offset or RVA).
+* `iocs.csv` — `indicator_type, indicator_value, package, source, handling, note`.
+* `rules.yar` — DRAFT YARA: one `_apihash` rule per PE from the actual `mov reg, seed … cmp reg, target`
+  bytes (≤ 20 resolved sites, each commented with the API name and RVAs) and one `_crypto` rule from
+  the rotation amounts and cipher constants. Prune before deploying; no YARA compiler is required.
+Family drivers expose `analyze(container_path, out_dir) -> dict` for this; their `main()` is a thin wrapper.
+
+### x86 samples
+`PEImage.is64` drives everything: `apihash`, `strings`, `crypto` and `triage` work on PE32 as they are,
+and `Emu(mode='x86')` emulates stdcall/cdecl routines (all arguments on the stack, 4-byte pointers,
+`FS` → TEB). Built-in handlers are shared; an x86 handler for an API outside `STDCALL_ARGS` must
+pass `pop=` to `Emu.on()` so the callee-cleanup matches.
+```
+from slk.emu import Emu
+e = Emu(mode='x86'); e.map_image(code, 0x400000)
+e.run_function(0x400000, [0x1234])        # mov eax,[esp+4]; xor eax,0x55; ret  -> 0x1261
+```
+
+### Extending the API dictionary
+```
+python3 -I tools/build_api_names.py /path/to/System32-copy --dry-run   # counts only
+python3 -I tools/build_api_names.py /path/to/System32-copy             # merge into data/api_names.txt
+```
+Parses export directories with pefile only (nothing is executed), adds the module file names
+(loaders hash those too), keeps comment lines, de-duplicates and sorts. `apihash.resolve()` builds one
+hash table per (algo, seed, dictionary) and caches it, so a bigger dictionary costs nothing per site.
 
 ## Writing a new family driver
 1. `triage` + `sig` tell you which file to open and which export the host calls.
@@ -64,6 +114,10 @@ Rules of thumb that kept this safe: never run an entry point or DllMain; stop on
 unhandled API; give every finding an RVA so someone else can check it.
 
 ## Known limits
-* x64 only in the emulator (x86 would need a small calling-convention layer).
-* `strings --emu` is per-function and skips calls, so strings assembled across calls are missed.
-* `find_resolver()` in the Rainmeter driver assumes a ror13 stub in the first 4 KB; other stubs need an offset.
+* `strings --emu` is per-function and skips calls, so strings assembled across calls are missed;
+  each function is capped at 50k instructions / 2 s.
+* `find_resolver()` in the Rainmeter driver looks for the ror13 stub in the first 4 KB (`--window`);
+  other stubs need `--resolver-off` / `--entry-off`.
+* `report` detects ISO 9660 images (`CD001`) but does not open them; extract the files first.
+* `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
+* `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
