@@ -67,12 +67,14 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
     rec['crypto'] = cry = crypto_id.fingerprint(pe)
     algos = ['fnv1a_lower'] + (['ror13'] if any('ror13' in h for h in cry['hints']) else [])
     sites = []
-    for va, seed, tgt in apihash.scan_seed_cmp_pairs(pe):
+    for st in apihash.scan_seed_cmp_sites(pe):
+        va, seed, tgt = st['cmp_va'], st['seed'], st['target']
         hits = {}
         for al in algos:
             r = apihash.resolve(tgt, names, al, seed)
             if r: hits[al] = r
-        sites.append(dict(va=va, rva=va - pe.base, seed=seed, target=tgt, resolved=hits))
+        sites.append(dict(va=va, rva=va - pe.base, seed=seed, target=tgt, resolved=hits, mov_va=st['mov_va'],
+                          mov_bytes=st['mov_bytes'].hex(), cmp_bytes=st['cmp_bytes'].hex()))   # bytes for yara_gen
     rec['api_sites'] = sorted(sites, key=lambda s: s['va'])
     strs = []
     for sec in ('.rdata', '.data'):

@@ -7,7 +7,7 @@ Every row carries a VA, section+offset or file offset so it can be re-checked.
 """
 from __future__ import annotations
 import csv, os
-from . import container
+from . import container, yara_gen
 
 IOC_COLS = ['indicator_type', 'indicator_value', 'package', 'source', 'handling', 'note']
 
@@ -135,8 +135,10 @@ def report_md(res: dict) -> str:
         '## 4. Config / IOCs', '', md_table(config_rows(res), ['kind', 'value', 'source', 'how']) or '_none_', ''])
 
 def write_report(res: dict, out_dir: str) -> tuple[str, str]:
-    """Write report.md and iocs.csv into out_dir; returns their paths."""
+    """Write report.md, iocs.csv and rules.yar (YARA draft, see slk/yara_gen.py) into out_dir;
+    returns the (report.md, iocs.csv) paths."""
     os.makedirs(out_dir, exist_ok=True)
     md, cs = os.path.join(out_dir, 'report.md'), os.path.join(out_dir, 'iocs.csv')
     open(md, 'w', encoding='utf-8').write(report_md(res)); ioc_csv(ioc_rows(res), cs)
+    yara_gen.write_rules(res, out_dir)
     return md, cs

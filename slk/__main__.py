@@ -8,12 +8,13 @@
   xrefs FILE VA              rip-relative references to VA
   carve FILE                 list embedded PEs + entropy map
   container FILE [--json]    guess an unknown container's structure (XOR'd length table, stub, ISO...)
-  report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv
+  report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv + rules.yar
+  yara CASE_DIR -o OUT       only the YARA draft (rules.yar) from apihash sites + crypto fingerprints
 Family drivers live in families/ (teniodl_db.py, rainmeter_bin.py).
 """
-import sys, json, argparse
+import sys, os, json, argparse
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -27,10 +28,10 @@ def main():
     s = sub.add_parser('carve'); s.add_argument('file')
     s = sub.add_parser('container'); s.add_argument('file'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('report'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True); s.add_argument('--emu-strings', action='store_true'); s.add_argument('--json', action='store_true')
+    s = sub.add_parser('yara'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True)
     a = ap.parse_args()
     def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
     if a.cmd == 'triage':
-        import os
         recs = triage.triage_dir(a.path) if os.path.isdir(a.path) else [triage.triage_file(a.path)]
         print(json.dumps(recs, indent=2, ensure_ascii=False) if a.json else report.triage_md(recs))
     elif a.cmd == 'sig':
@@ -68,5 +69,7 @@ def main():
         res = pipeline.run_case(a.case_dir, a.out, emu_strings=a.emu_strings)
         md, cs = report.write_report(res, a.out)
         if a.json: print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
-        print('wrote', md, 'and', cs)
+        print('wrote', md, 'and', cs, 'and', os.path.join(a.out, 'rules.yar'))
+    elif a.cmd == 'yara':
+        print('wrote', yara_gen.write_rules(pipeline.run_case(a.case_dir, a.out), a.out))
 if __name__ == '__main__': main()

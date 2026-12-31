@@ -86,19 +86,27 @@ def resolve(target: int, names: Iterable[str], algo: str = 'fnv1a_lower', seed: 
     return list(build_table(names, algo, seed, combine_dll).get(target, []))
 
 SEED_RE = re.compile(r'^(r\d+d|e[a-d]x|e[sd]i|ebp), (0x[0-9a-f]{5,8})$')
-def scan_seed_cmp_pairs(pe, window=0x200):
-    """Find 'mov REG, imm32 ... cmp REG, imm32' pairs in .text -> [(cmp_va, seed, target)]."""
+def scan_seed_cmp_sites(pe, window: int = 0x200) -> list[dict]:
+    """Find 'mov REG, imm32 ... cmp REG, imm32' pairs in .text (the seed/target of an inlined hash loop).
+    Returns [{mov_va, cmp_va, seed, target, reg, mov_bytes, cmp_bytes}] with the raw instruction bytes,
+    so a signature can be built from them; VAs are ImageBase + RVA."""
     ins = text_instructions(pe)
     seeds, out = {}, []
     for i in ins:
         m = SEED_RE.match(i.op_str)
         if not m: continue
         reg, imm = m.group(1), int(m.group(2), 16)
-        if i.mnemonic == 'mov': seeds[reg] = (imm, i.address)
+        if i.mnemonic == 'mov': seeds[reg] = (imm, i)
         elif i.mnemonic == 'cmp' and reg in seeds:
-            s, sa = seeds.pop(reg)
-            if i.address - sa <= window: out.append((i.address, s, imm))
+            s, mv = seeds.pop(reg)
+            if i.address - mv.address <= window:
+                out.append(dict(mov_va=mv.address, cmp_va=i.address, seed=s, target=imm, reg=reg,
+                                mov_bytes=bytes(mv.bytes), cmp_bytes=bytes(i.bytes)))
     return out
+
+def scan_seed_cmp_pairs(pe, window: int = 0x200) -> list[tuple[int, int, int]]:
+    """Compatibility wrapper over scan_seed_cmp_sites: [(cmp_va, seed, target)]."""
+    return [(s['cmp_va'], s['seed'], s['target']) for s in scan_seed_cmp_sites(pe, window)]
 
 IMM_CALL_RE = re.compile(r'^ecx, (0x[0-9a-f]{5,8})$')
 def scan_imm_calls(pe, resolver_va):
