@@ -14,10 +14,11 @@ from slk.disasm import engine, text_instructions, rip_target
 from slk.carve import entropy
 from unicorn.x86_const import *
 
-def find_resolver(d):
+def find_resolver(d: bytes, window: int = 0x1000) -> tuple[int | None, int | None]:
     """ror13 resolver = the function that calls the hash routine (the one containing 'ror eax, 0xd').
-    Returns (resolver_off, hashfn_off)."""
-    md = engine(); ins = list(md.disasm(d[:0x1000], 0))
+    Scans the first ``window`` bytes of the BIN (file offsets == emulated offsets from BIN base).
+    Returns (resolver_off, hashfn_off); either is None when not found — pass --resolver-off then."""
+    md = engine(); ins = list(md.disasm(d[:window], 0))
     starts = [0] + [ins[k+1].address for k, i in enumerate(ins) if i.mnemonic == 'int3' and k + 1 < len(ins) and ins[k+1].mnemonic != 'int3']
     def fstart(a): return max(s for s in starts if s <= a)
     ror = next((i.address for i in ins if i.mnemonic == 'ror' and i.op_str == 'eax, 0xd'), None)
@@ -27,13 +28,23 @@ def find_resolver(d):
     if not callers: return None, hashfn
     return fstart(callers[0]), hashfn
 
-def unpack(bin_path, out_dir, entry_off=None):
+def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_off: int | None = None,
+           window: int = 0x1000) -> tuple[str, int]:
+    """Emulate the BIN's stub until it calls the inner DLL entry and dump that image.
+    entry_off / resolver_off are file offsets into the BIN (default: 0 and auto-detected).
+    Returns (dump_path, inner_base_va)."""
     d = open(bin_path, 'rb').read()
     BIN = 0x10000000
     e = Emu(); e.map_image(d, BIN)
     names = load_names()
-    resolver, _ = find_resolver(d)
-    if resolver is None: raise SystemExit('resolver not found; pass offsets manually')
+    resolver = resolver_off
+    if resolver is None:
+        resolver, hashfn = find_resolver(d, window)
+        print(f'ror13 resolver detected at BIN offset {resolver:#x}' if resolver is not None else 'ror13 resolver NOT detected',
+              f'(hash fn {hashfn:#x})' if hashfn is not None else '')
+    else:
+        print(f'ror13 resolver offset overridden: {resolver:#x}')
+    if resolver is None: raise SystemExit('resolver not found in first %#x bytes; pass --resolver-off (and --window)' % window)
     dlls = ['kernel32.dll', 'ntdll.dll', 'kernelbase.dll']
     def resolve_hook(em):
         hv = em.reg(UC_X86_REG_ECX)
@@ -104,8 +115,11 @@ def parse_config(d):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('bin'); ap.add_argument('-o', '--out', default='out_rainmeter')
+    ap.add_argument('--resolver-off', type=lambda x: int(x, 0), help='BIN file offset of the ror13 resolver (skip detection)')
+    ap.add_argument('--entry-off', type=lambda x: int(x, 0), help='BIN file offset to start emulating at (default 0)')
+    ap.add_argument('--window', type=lambda x: int(x, 0), default=0x1000, help='bytes scanned for the ror13 stub')
     a = ap.parse_args()
-    p, base = unpack(a.bin, a.out)
+    p, base = unpack(a.bin, a.out, entry_off=a.entry_off, resolver_off=a.resolver_off, window=a.window)
     cfg = decrypt_config(p, base, a.out)
     import json; print(json.dumps(parse_config(cfg), ensure_ascii=False, indent=2))
 if __name__ == '__main__': main()

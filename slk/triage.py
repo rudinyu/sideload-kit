@@ -44,8 +44,12 @@ def triage_file(path):
         mod = (ex['module'] or '').lower(); fn = rec['file'].lower()
         if mod and mod != fn: rec['flags'].append(f"export module name '{ex['module']}' != file name")
         names = [s['name'] for s in ex['symbols'] if s['name']]
-        if any(n in ('A1','A2','A3','MAX_FUNCS') for n in names): rec['flags'].append('filler export names (A1/A2/A3/MAX_FUNCS) — side-load template')
-        if names == sorted(names) and len(names) > 3: rec['flags'].append('exports alphabetically ordinal-assigned (no .def ordinals)')
+        filler = any(n in ('A1','A2','A3','MAX_FUNCS') for n in names)
+        if filler: rec['flags'].append('filler export names (A1/A2/A3/MAX_FUNCS) — side-load template')
+        # alphabetical ordinals are normal for any DLL without a .def file; only flag them when
+        # another side-load tell (renamed module or filler names) is present and there are >= 5 exports
+        if len(names) >= 5 and names == sorted(names) and ((mod and mod != fn) or filler):
+            rec['flags'].append('exports alphabetically ordinal-assigned (no .def ordinals)')
         if any(s['section'] not in ('.text', None) for s in ex['symbols']): rec['flags'].append('export RVA outside .text')
     if rec['type'] == 'dll' and rec['signature']['status'] == 'unsigned' and rec.get('version'):
         rec['flags'].append('unsigned DLL carrying version info')

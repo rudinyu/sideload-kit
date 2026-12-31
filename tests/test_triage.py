@@ -23,3 +23,16 @@ def test_triage_data_file(tmp_path):
     rec = triage.triage_file(str(p))
     assert rec['type'] == 'data' and rec['entropy'] == 8.0
     assert any('entropy>7.9' in f for f in rec['flags'])
+
+
+SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'samples')
+ALPHA = 'exports alphabetically ordinal-assigned (no .def ordinals)'
+
+
+def test_alphabetical_flag_needs_another_tell():
+    """Rainmeter.dll (module 'rustdll.dll' != file, filler names, 9 exports) is flagged;
+    TenioDL_core.dll (module == file, no filler names) is not, even though its exports are sorted."""
+    rm = os.path.join(SAMPLES, 'rainmeter', 'Rainmeter.dll'); td = os.path.join(SAMPLES, 'teniodl', 'TenioDL_core.dll')
+    if not (os.path.exists(rm) and os.path.exists(td)): import pytest; pytest.skip('samples not present')
+    assert ALPHA in triage.triage_file(rm)['flags']
+    assert ALPHA not in triage.triage_file(td)['flags']

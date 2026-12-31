@@ -16,22 +16,27 @@ ARGREGS = (UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_R8, UC_X86_REG_R9)
 
 class Stop(Exception): pass
 
+def _overlap(a, asz, b, bsz): return a < b + bsz and b < a + asz
+
 class Emu:
     STACK, STACK_SZ = 0x20000000, 0x400000
     HEAP, HEAP_SZ = 0x45000000, 0x4000000
     FAKE, FAKE_SZ = 0x60000000, 0x200000
-    TEB = 0x50000000
+    TEB, TEB_SZ = 0x50000000, 0x2000
     RET_MAGIC = 0xdeadbeefcafe0000
+    SHIFT = 0x10000000           # stride a colliding region is bumped by (see _layout)
 
     def __init__(self, verbose=False, heap=None, avoid=None):
-        """avoid=(base,size): pick a heap that does not overlap the image you will map."""
+        """avoid=(base,size): the image you will map_image() later. The fixed regions
+        (STACK/HEAP/FAKE/TEB/RET_MAGIC) are laid out at construction so none of them overlaps
+        it; the whole layout is shifted by SHIFT until it fits. heap=VA overrides the heap base."""
+        self._layout(avoid)
         if heap: self.HEAP = heap
-        elif avoid and avoid[0] < self.HEAP + self.HEAP_SZ and avoid[0] + avoid[1] > self.HEAP: self.HEAP = 0x75000000
         self.mu = Uc(UC_ARCH_X86, UC_MODE_64)
         m = self.mu
         m.mem_map(self.STACK, self.STACK_SZ); m.mem_map(self.HEAP, self.HEAP_SZ)
         m.mem_map(self.FAKE, self.FAKE_SZ); m.mem_write(self.FAKE, b'\xc3' * self.FAKE_SZ)
-        m.mem_map(self.TEB, 0x2000); m.reg_write(UC_X86_REG_GS_BASE, self.TEB)
+        m.mem_map(self.TEB, self.TEB_SZ); m.reg_write(UC_X86_REG_GS_BASE, self.TEB)
         m.mem_map(self.RET_MAGIC & ~0xfff, 0x1000); m.mem_write(self.RET_MAGIC, b'\xc3')
         self.heap_next = self.HEAP
         self.handlers = {}        # va -> callable(emu) ; callable must call emu.ret(value)
@@ -43,14 +48,38 @@ class Emu:
         m.hook_add(UC_HOOK_CODE, self._hook)
         m.hook_add(UC_HOOK_MEM_UNMAPPED, self._unmapped)
 
+    def regions(self):
+        """Fixed regions as [(name, start, size)] for the current layout."""
+        return [('STACK', self.STACK, self.STACK_SZ), ('HEAP', self.HEAP, self.HEAP_SZ),
+                ('FAKE', self.FAKE, self.FAKE_SZ), ('TEB', self.TEB, self.TEB_SZ),
+                ('RET_MAGIC', self.RET_MAGIC & ~0xfff, 0x1000)]
+
+    def _layout(self, avoid):
+        """Place each fixed region at its default unless it overlaps the image (avoid) or an already
+        placed region; then bump only that region by SHIFT until it is free. Regions that do not
+        collide keep their defaults, so fake pointers from an earlier Emu stay valid in a dump."""
+        cls = type(self)
+        taken = []
+        if avoid: taken.append((avoid[0], ((avoid[1] + 0xfff) & ~0xfff) + 0x1000))   # same slack map_image() adds
+        for name, size in (('STACK', cls.STACK_SZ), ('HEAP', cls.HEAP_SZ), ('FAKE', cls.FAKE_SZ), ('TEB', cls.TEB_SZ)):
+            a = getattr(cls, name)
+            for _ in range(64):
+                if not any(_overlap(a, size, b, z) for b, z in taken): break
+                a += self.SHIFT
+            else: raise ValueError('cannot place %s around image %#x+%#x' % (name, avoid[0], avoid[1]))
+            setattr(self, name, a); taken.append((a, size))
+        self.RET_MAGIC = cls.RET_MAGIC
+        while any(_overlap(self.RET_MAGIC & ~0xfff, 0x1000, b, z) for b, z in taken): self.RET_MAGIC += 0x10000
+
     # --- memory helpers ----------------------------------------------------
     def map_image(self, img_bytes, base):
-        size = (len(img_bytes) + 0xfff) & ~0xfff
-        try: self.mu.mem_map(base, size + 0x1000)
-        except Exception:                                  # overlaps a fixed region: unmap it first
-            for r0, r1, _ in list(self.mu.mem_regions()):
-                if r0 < base + size + 0x1000 and r1 >= base: self.mu.mem_unmap(r0, r1 - r0 + 1)
-            self.mu.mem_map(base, size + 0x1000)
+        """Map an image at VA base. Raises ValueError if it overlaps a fixed region
+        (construct with avoid=(base,size) to lay the regions out around it)."""
+        size = ((len(img_bytes) + 0xfff) & ~0xfff) + 0x1000
+        for n, s, z in self.regions():
+            if _overlap(base, size, s, z):
+                raise ValueError('image %#x+%#x overlaps %s at %#x; pass avoid=(base,size) to Emu()' % (base, size, n, s))
+        self.mu.mem_map(base, size)
         self.mu.mem_write(base, bytes(img_bytes))
     def rd64(self, a): return struct.unpack('<Q', self.mu.mem_read(a, 8))[0]
     def wr64(self, a, v): self.mu.mem_write(a, struct.pack('<Q', v))
@@ -108,14 +137,16 @@ class Emu:
         for i, a in enumerate(args[:4]): self.mu.reg_write(ARGREGS[i], a)
         for i, a in enumerate(args[4:]): self.wr64(rsp + 8 + (i + 4) * 8, a)
         self.unhandled = None; self.fault = None
-    def run_function(self, va, args=(), count=100_000_000, stop_va=None):
+    def run_function(self, va, args=(), count=100_000_000, stop_va=None, timeout=0):
+        """Emulate the routine at VA va with Win64 args until it returns (or reaches stop_va).
+        count = max instructions, timeout = microseconds of wall clock (0 = none). Returns rax."""
         self.stop_va = stop_va or self.RET_MAGIC
         self._prep(args)
-        try: self.mu.emu_start(va, self.RET_MAGIC, count=count)
+        try: self.mu.emu_start(va, self.RET_MAGIC, timeout=timeout, count=count)
         except UcError as e: self.error = e
         return self.mu.reg_read(UC_X86_REG_RAX)
-    def run_until(self, va, stop_va, args=(), count=200_000_000):
-        return self.run_function(va, args, count, stop_va)
+    def run_until(self, va, stop_va, args=(), count=200_000_000, timeout=0):
+        return self.run_function(va, args, count, stop_va, timeout)
     def reg(self, r): return self.mu.reg_read(r)
 
 # ---- built-in handlers keyed by API short name -------------------------------

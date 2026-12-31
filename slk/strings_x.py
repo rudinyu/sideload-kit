@@ -1,8 +1,9 @@
 """Module 4: string recovery — XOR brute force, static stack strings, emulated stack strings."""
 import re
-from .disasm import text_instructions, split_functions
+from .disasm import text_instructions, split_functions, engine
 from .emu import Emu
-from unicorn.x86_const import *
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RIP
 
 PRINT = re.compile(rb'[\x20-\x7e]{5,}')
 
@@ -26,23 +27,34 @@ def xor_bruteforce(data, min_score=0.9, min_len=5):
 def xor_region(data, key):
     return bytes(c ^ key for c in data)
 
-def emulated_stack_strings(pe, count=20000, min_len=5):
-    """Run every function in isolation (calls skipped, ret stops), scan the stack for strings."""
+def emulated_stack_strings(pe, count: int = 50_000, min_len: int = 5, timeout_s: float = 2.0):
+    """Run every .text function in isolation and harvest strings left on its stack.
+
+    Every ``call`` (e8 rel32, ff /2, ff /3 — decided by capstone, not raw bytes) is skipped
+    and rax is set to a fake heap pointer; the first ``ret`` stops the function. Each function
+    is capped at ``count`` instructions and ``timeout_s`` seconds of wall clock.
+    Returns [(function_va, bytes)]; wide strings are prefixed with b'W:'. The VA is the start
+    of the function the string was seen in (ImageBase-relative RVA = va - pe.base)."""
     ins = text_instructions(pe)
     funcs = split_functions(ins)
+    by_addr = {i.address: i for i in ins}
+    md = engine(pe.is64, detail=False)
     found = {}
     for f in funcs:
         fa = f[0].address
-        e = Emu()
+        e = Emu(avoid=(pe.base, len(pe.img)))
         e.map_image(pe.img, pe.base)
-        # skip every call: treat callee as returning a fake pointer
         def hook(mu, addr, size, ud, e=e):
-            b = e.rd(addr, min(size, 15))
-            if b[:1] == b'\xe8' or (b[:2] in (b'\xff\x15',)) or (len(b) > 1 and b[0] == 0xff and (b[1] & 0x38) == 0x10):
-                mu.reg_write(UC_X86_REG_RAX, e.HEAP + 0x2000); mu.reg_write(UC_X86_REG_RIP, addr + size)
-            elif b[:1] == b'\xc3' or b[:1] == b'\xc2': mu.emu_stop()
-        e.mu.hook_add(1 << 2, hook)  # UC_HOOK_CODE
-        try: e.run_function(fa, [e.HEAP + 0x1000] * 4, count=count)
+            i = by_addr.get(addr)
+            if i is None:
+                i = next(iter(md.disasm(e.rd(addr, min(size, 15)), addr)), None)
+                if i is None: return
+            if i.mnemonic == 'call':
+                mu.reg_write(UC_X86_REG_RAX, e.HEAP + 0x2000); mu.reg_write(UC_X86_REG_RIP, addr + i.size)
+            elif i.mnemonic in ('ret', 'retn', 'retf'):
+                mu.emu_stop()
+        e.mu.hook_add(UC_HOOK_CODE, hook)
+        try: e.run_function(fa, [e.HEAP + 0x1000] * 4, count=count, timeout=int(timeout_s * 1_000_000))
         except Exception: pass
         stk = e.rd(e.STACK, e.STACK_SZ)
         for m in PRINT.finditer(stk):

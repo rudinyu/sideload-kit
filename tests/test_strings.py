@@ -12,3 +12,11 @@ def test_xor_bruteforce_recovers_rdata_string(pe64, fx64):
 
 def test_xor_region_roundtrip():
     assert strings_x.xor_region(strings_x.xor_region(XOR_PLAIN, 0x5a), 0x5a) == XOR_PLAIN
+
+
+def test_emulated_stack_strings_runs_bounded(pe64):
+    import time
+    t = time.time()
+    res = strings_x.emulated_stack_strings(pe64, count=20_000, timeout_s=1.0)
+    assert time.time() - t < 10
+    assert all(isinstance(va, int) and isinstance(s, bytes) for va, s in res)

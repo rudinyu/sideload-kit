@@ -8,6 +8,7 @@ Certificate subjects are listed via openssl if available.
 """
 import hashlib, subprocess, tempfile, os, re
 from .pe_load import PEImage
+from . import der
 
 def pe_hash(pe: PEImage, algo='sha256'):
     data = pe.raw
@@ -22,18 +23,14 @@ def pe_hash(pe: PEImage, algo='sha256'):
         h.update(data[cert_off + sec.Size:])
     return h.hexdigest()
 
-def declared_digest(blob):
-    """Find the SpcIndirectDataContent messageDigest OCTET STRING (first 20/32-byte octet string)."""
-    # cheap ASN.1 walk: look for OID 1.3.6.1.4.1.311.2.1.15 then the first OCTET STRING of len 20/32/48
-    i = blob.find(b'\x06\x0a\x2b\x06\x01\x04\x01\x82\x37\x02\x01\x0f')
-    if i < 0: i = 0
-    m = re.search(rb'\x04(\x14|\x20|\x30)', blob[i:i+600])
-    while m:
-        ln = m.group(1)[0]; s = i + m.start() + 2
-        d = blob[s:s+ln]
-        if len(d) == ln: return d.hex()
-        m = re.search(rb'\x04(\x14|\x20|\x30)', blob[s:s+600])
-    return None
+def declared_digest_info(blob: bytes) -> tuple[str | None, str | None]:
+    """(digest_hex, algo) from the PKCS#7 SpcIndirectDataContent via a real DER walk (slk.der).
+    blob = certificate table body (file offset security_dir.VirtualAddress + 8)."""
+    return der.spc_digest(blob)
+
+def declared_digest(blob: bytes) -> str | None:
+    """Declared digest as hex (backward-compatible wrapper around declared_digest_info)."""
+    return declared_digest_info(blob)[0]
 
 def cert_subjects(blob):
     try:
@@ -45,16 +42,21 @@ def cert_subjects(blob):
     except Exception:
         return []
 
-def check(pe: PEImage):
+def check(pe: PEImage) -> dict:
+    """Authenticode status of a file-backed PEImage.
+    status: 'unsigned' | 'valid' | 'hash-mismatch (tampered after signing)' | 'signature present, digest not parsed'.
+    Also returns the declared digest/algo, the recomputed PE hashes and certificate subjects."""
     va, size = pe.security_dir()
     if not va or not size:
         return dict(status='unsigned')
     blob = pe.raw[va+8: va+size]
-    decl = declared_digest(blob)
-    res = dict(declared=decl, subjects=cert_subjects(blob))
-    for algo in ('sha1', 'sha256'):
-        h = pe_hash(pe, algo); res['computed_' + algo] = h
+    decl, algo = declared_digest_info(blob)
+    res = dict(declared=decl, declared_algo=algo, subjects=cert_subjects(blob))
+    algos = [algo] if algo in hashlib.algorithms_available else []
+    algos += [a for a in ('sha1', 'sha256') if a not in algos]
+    for a in algos:
+        h = pe_hash(pe, a); res['computed_' + a] = h
         if decl and h == decl:
-            res['status'] = 'valid'; res['algo'] = algo; return res
+            res['status'] = 'valid'; res['algo'] = a; return res
     res['status'] = 'hash-mismatch (tampered after signing)' if decl else 'signature present, digest not parsed'
     return res
