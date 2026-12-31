@@ -89,6 +89,11 @@ def stages_table(res: dict) -> str:
                              key_source='-', output=out, location=f'{container.locate(c)} [score {c["score"]:.0f}]'))
     return md_table(rows, ['family', 'container', 'stage', 'input', 'cipher', 'key_source', 'output', 'location']) if rows else '_no family driver matched, no unknown container_'
 
+def port_note(i: dict) -> str:
+    """How a port was found, in words that fit a CSV note."""
+    return (f'inferred: stored beside {i["host"]}; its users reach {i["net_api"]} in fn {i["net_fn"]:x}' +
+            ('; built-in default, other code can replace it' if i['writable'] else ''))
+
 def config_rows(res: dict) -> list[dict]:
     """Config fields + recovered IOCs as uniform rows: kind, value, source (file+offset/RVA), how."""
     rows = []
@@ -104,6 +109,8 @@ def config_rows(res: dict) -> list[dict]:
     for name, a in _pe_blocks(res):
         for i in a['iocs']:
             if 'section' in i: loc = f'{i["section"]}+{i["offset"]:#x} (RVA {i["rva"]:#x}, xor {i["key"]:#x})'
+            elif i['kind'] == 'port':
+                rows.append(dict(kind='port', value=i['value'], source=f'{name} constant at {i["va"]:x} in fn {i["host_fn"]:x}', how=port_note(i))); continue
             elif 'va' in i: loc = f'stack string in fn {i["va"]:x}'
             else: loc = f'file offset {i["offset"]:#x}'
             rows.append(dict(kind=i['kind'], value=i['value'], source=f'{name} {loc}', how=i['how']))
@@ -134,6 +141,7 @@ def ioc_rows(res: dict) -> list[dict]:
             host, port = r['value'].split(':')[0], r['value'].split(':')[1].split()[0]
             add('ipv4' if host.replace('.', '').isdigit() else 'domain', host, r['source'], 'C2 ' + r['value'])
             add('port', port, r['source'], 'C2 ' + r['value'])
+        elif k == 'port': add('port', r['value'], r['source'], r['how'])
         elif k in kind_map: add(kind_map[k], r['value'], r['source'], k)
         elif k in ('url', 'ipv4', 'domain', 'pdb', 'mutex', 'clsid'):
             if k == 'ipv4' and ':' in r['value']:
@@ -160,16 +168,17 @@ def summary(res: dict) -> str:
     if flagged: out += ['', 'Flagged files'] + flagged
     rows = config_rows(res)
     c2 = {r['value'].split(':')[0] for r in rows if r['kind'] == 'c2'}
-    for title, kinds in (('Network', ('c2', 'url', 'ipv4', 'domain')), ('Names', ('service_name', 'install_dir', 'pdb', 'mutex'))):
+    for title, kinds in (('Network', ('c2', 'url', 'ipv4', 'port', 'domain')), ('Names', ('service_name', 'install_dir', 'pdb', 'mutex'))):
         got: dict[tuple, str] = {}
         for r in sorted(rows, key=lambda r: kinds.index(r['kind']) if r['kind'] in kinds else 99):
-            if r['kind'] in kinds and not (r['kind'] == 'domain' and r['value'] in c2): got.setdefault((r['kind'], r['value']), r['source'])
+            if r['kind'] in kinds and not (r['kind'] == 'domain' and r['value'] in c2): got.setdefault((r['kind'], r['value']), r['source'] + (f'; {r["how"]}' if r['kind'] == 'port' else ''))
         if got: out += ['', title] + [f'  {k:<12} {v}   [{s}]' for (k, v), s in got.items()]
     bad = [f'  {f["source_file"]}: {f["error"]}' for f in res['families'] if f.get('error')]
     bad += [f'  {os.path.basename(d["path"])}: {d["error"]}' for d in res['derived'] if d.get('error')]
     bad += [f'  {label(r)}: {f}' for r in res['files'] for f in r['flags'] if f.startswith(('UNREADABLE', 'ANALYSIS FAILED'))]
     bad += [f'  {label(r)}: {r["iso_error"]}' for r in res['files'] if r.get('iso_error')]
     bad += [f'  {n}: {a["emu_strings_error"]}' for n, a in _pe_blocks(res) if a.get('emu_strings_error')]
+    bad += [f'  {n}: {a["port_error"]}' for n, a in _pe_blocks(res) if a.get('port_error')]
     bad += [f'  decompile {n} RVA {f["rva"]:#x}: {f["error"]}' for n, a in _pe_blocks(res) for f in a.get('decompiled', []) if 'error' in f]
     if bad: out += ['', 'Incomplete'] + bad
     return '\n'.join(rea.clean(l) for l in out)

@@ -83,6 +83,7 @@ slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extra
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
+slk/ports.py          M4  C2 port: constant stored beside a stack-string host, only if its users reach htons/connect
 slk/rea.py            M9  optional: Ghidra pseudocode via REA, only inside an offline throw-away VM
 slk/sandbox/rea/          image definition for that VM (Containerfile, npm lockfile, build.sh)
 slk/families/__init__.py  DRIVERS + match(): picks a driver by the container's bytes, not its name
@@ -192,6 +193,9 @@ unhandled API; give every finding an RVA so someone else can check it.
 ## Known limits
 * `strings --emu` is per-function and skips calls, so strings assembled across calls are missed;
   each function is capped at 50k instructions / 2 s.
+* `slk/ports.py` reports a port only for hosts found as stack strings, when exactly one constant (20 to 65535) sits beside
+  the host in a global and code using it reaches Winsock imports. Ports in encrypted configs, passed in registers,
+  or used through APIs resolved by hash are missed. Verified on x64; the x86 path has only a synthetic test.
 * `find_resolver()` in the Rainmeter driver looks for the ror13 stub in the first 4 KB (`--window`);
   other stubs need `--resolver-off` / `--entry-off`.
 * ISO 9660 images: `slk/iso9660.py` reads the PVD and a Joliet SVD (escape `%/@`, `%/C`, `%/E`) and

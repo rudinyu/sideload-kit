@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families
+from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
 
 
 # --- IOC patterns -------------------------------------------------------------------------
@@ -50,6 +50,16 @@ def iocs_in(text: str) -> list[tuple[str, str]]:
 # --- per-file analysis ----------------------------------------------------------------------
 def _hashes(raw: bytes) -> dict:
     return dict(sha256=hashlib.sha256(raw).hexdigest(), md5=hashlib.md5(raw).hexdigest())
+
+def _c2_ports(pe: PEImage, iocs: list[dict]) -> list[dict]:
+    """IOC records for ports stored beside hosts that were found as stack strings (slk/ports.py)."""
+    hosts = {i['va']: i['value'] for i in iocs if i['how'] == 'stack' and (i['kind'] == 'domain' or i['kind'] == 'ipv4' and ':' not in i['value'])}
+    ins, out = disasm.text_instructions(pe) if hosts else None, []
+    for fn, host in hosts.items():
+        p = ports.find_port(pe, fn, ins)
+        if p: out.append(dict(kind='port', value=str(p['port']), va=p['va'], rva=p['va'] - pe.base, how='code', host=host,
+                              host_fn=fn, net_fn=p['net_fn'], net_api=p['net_api'], writable=p['writable']))
+    return out
 
 def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_strings: bool = False,
                names: set | None = None, origin: str | None = None) -> dict:
@@ -100,6 +110,8 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
     rec['strings'] = strs
     rec['iocs'] = [dict(kind=k, value=v, **{x: s[x] for x in ('section', 'offset', 'rva', 'va', 'key') if x in s},
                         how=s['kind']) for s in strs for k, v in iocs_in(s['text'])]
+    try: rec['iocs'] += _c2_ports(pe, rec['iocs'])
+    except Exception as ex: rec['port_error'] = f'port search failed: {type(ex).__name__}: {ex}'     # keep everything else
     return rec
 
 def case_files(paths: list[str]) -> list[str]:
@@ -208,16 +220,27 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
         except Exception as ex: d['error'] = str(ex)
         res['derived'].append(d)
 
+def c2_functions(a: dict, limit: int = 4) -> list[dict]:
+    """Functions that build a C2 host on their stack, and the ones that connect with its port:
+    [{va, rva, apis}] for the decompiler ('apis' says why the function was chosen)."""
+    why: dict[int, str] = {}
+    for i in a['iocs']:
+        if i['kind'] == 'port': why[i['net_fn']] = f'calls {i["net_api"]}'
+        elif i['how'] == 'stack' and i['kind'] in ('ipv4', 'domain', 'url'): why[i['va']] = f'builds {i["value"]}'
+    return [dict(va=va, rva=va - a['base'], apis=[w]) for va, w in list(why.items())[:limit]]
+
 def decompile_case(res: dict, limit: int = 5) -> None:
     """Optional last step: for every analysed PE with resolved API-hash sites, decompile its `limit`
-    busiest loader functions in the REA sandbox (slk/rea.py). Adds 'decompiled' [{va, rva, apis, code,
+    busiest loader functions in the REA sandbox (slk/rea.py), plus those handling a C2 host. Adds 'decompiled' [{va, rva, apis, code,
     path} | {.., error}] to each analysis and writes the code to out_dir/decompiled/. A sandbox failure
     is recorded per PE; the rest of the report is unaffected."""
     outd = os.path.join(res['out_dir'], 'decompiled')
     for a in res['pe_analysis'] + [d['analysis'] for d in res['derived'] if 'analysis' in d]:
-        if not any(s['resolved'] for s in a['api_sites']): continue
+        c2 = c2_functions(a)
+        if not c2 and not any(s['resolved'] for s in a['api_sites']): continue
         pe = PEImage(a['file'], mapped=a['mapped'], base=a['base'] if a['mapped'] else None)
         fns = rea.api_functions(pe, a['api_sites'], limit)
+        fns += [f for f in c2 if f['rva'] not in {x['rva'] for x in fns}]
         try: got = {g['rva']: g for g in rea.decompile(pe, [f['va'] for f in fns])}
         except rea.SandboxError as ex: got = {f['rva']: dict(error=str(ex)) for f in fns}
         a['decompiled'] = [dict(got[f['rva']], **f) for f in fns]
@@ -227,7 +250,7 @@ def decompile_case(res: dict, limit: int = 5) -> None:
             f['path'] = os.path.join(outd, f'{(a.get("name") or os.path.basename(a["file"]))}_{a["sha256"][:8]}_{f["rva"]:x}.c')
             with open(f['path'], 'w', encoding='utf-8') as fh:
                 fh.write(f'// {(a.get("name") or os.path.basename(a["file"]))} sha256 {a["sha256"]}\n// function RVA {f["rva"]:#x}, VA {f["va"]:#x}; '
-                         f'hashed APIs: {", ".join(f["apis"])}\n// Ghidra pseudocode, not original source\n\n{f["code"]}')
+                         f'chosen for: {", ".join(f["apis"])}\n// Ghidra pseudocode, not original source\n\n{f["code"]}')
 
 def derived_pes(fr: dict) -> list[dict]:
     """PE files a driver produced: carved .pe_ files (file images) and memory dumps (mapped=True, base)."""

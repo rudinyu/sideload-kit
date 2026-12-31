@@ -67,13 +67,16 @@ Flagged files
 
 Network
   ipv4         112[.]213[.]111[.]93   [teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
+  port         9090   [teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
   domain       p2pupdate[.]gamedl[.]qq[.]com   [TenioDL_core.dll file offset 0x52250]
 ```
 
 - **Flagged files:** the DLL was changed after it was signed, and the data file is encrypted.
 - **Network:** the text in brackets says where each address was found, and that decides what it means. The first
-  was hidden in the unpacked payload: a strong lead. The second is in a tampered copy of a Tencent DLL and looks
+  was hidden in the unpacked payload: a strong lead. The domain is in a tampered copy of a Tencent DLL and looks
   like the vendor's own update server: check before blocking it.
+- **`inferred` port:** `slk` found the number beside the address in the code and followed it to the network calls. It is
+  the built-in default, and here the program can switch to another one while running.
 - **Incomplete** or **Skipped**, if shown, lists what could not be checked.
 
 An empty result does not mean the file is safe. It can be a family `slk` does not know.
@@ -113,8 +116,8 @@ container system start
 slk build-sandbox
 ```
 
-After that, `slk analyze` decompiles the main loader functions by itself. To find the port in the case above,
-decompile the function named in the summary:
+After that, `slk analyze` decompiles the main loader functions and the ones that handle a C2 address by itself. To
+check the inferred port in the case above, decompile the function named in the summary:
 
 ```bash
 slk decompile out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x140003680

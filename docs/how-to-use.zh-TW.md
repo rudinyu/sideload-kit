@@ -66,12 +66,15 @@ Flagged files
 
 Network
   ipv4         112[.]213[.]111[.]93   [teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
+  port         9090   [teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
   domain       p2pupdate[.]gamedl[.]qq[.]com   [TenioDL_core.dll file offset 0x52250]
 ```
 
 - **Flagged files（可疑檔案）：** DLL 在簽章之後被改過，資料檔則是加密的。
 - **Network（網路位址）：** 方括號裡是位址的來源，這決定了它代表什麼。第一個藏在解出來的惡意程式裡，是很強的線索。
-  第二個在被竄改的騰訊 DLL 裡，看起來是原廠的更新伺服器，封鎖前要先查證。
+  網域則在被竄改的騰訊 DLL 裡，看起來是原廠的更新伺服器，封鎖前要先查證。
+- **標示 `inferred` 的連接埠：** 這是推論出來的。`slk` 在程式碼裡找到存在位址旁邊的數字，並追到連線的地方。
+  它是程式內建的預設值，這個案例在執行時可能會換成別的。
 - 如果出現 **Incomplete** 或 **Skipped**，後面會列出沒能檢查的部分。
 
 沒有找到東西不代表檔案安全，也可能是 `slk` 還不認得的家族。
@@ -111,7 +114,8 @@ container system start
 slk build-sandbox
 ```
 
-之後 `slk analyze` 會自動反編譯主要的載入器函式。以上面的案例來說，想找出連接埠，就反編譯摘要裡提到的函式：
+之後 `slk analyze` 會自動反編譯主要的載入器函式，以及處理 C2 位址的函式。以上面的案例來說，想核對推論出來的連接埠，
+就反編譯摘要裡提到的函式：
 
 ```bash
 slk decompile out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x140003680

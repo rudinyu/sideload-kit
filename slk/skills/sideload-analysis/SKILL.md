@@ -85,7 +85,10 @@ For a memory dump such as `inner_mapped.bin`, add `--mapped --base BASE` using t
 lines: save it under `out/CASE/` and search it for `Ordinal_`, `DAT_` and `FUN_`. `sig`, `apihash`, `crypto`,
 `strings`, `xrefs` and `decompile` take PE files only, so for a disk image use the files extracted under `out/CASE/`.
 
-**Finding the port, and whether the address is used.** Stack strings give the host but not the port.
+**Finding the port, and whether the address is used.** A `port` marked `inferred` was read from the machine code: a
+constant beside the host whose users reach `htons` or `connect`. Report it as the built-in default and confirm it in the
+pseudocode under `decompiled/`, where Ghidra may name Winsock calls by number (`Ordinal_9` is `htons`, `Ordinal_4` is
+`connect`). With no such line, stack strings give only the host, so look for the port yourself:
 1. A summary line ending in `stack string in fn 140003680` gives the function: decompile `0x140003680`.
 2. Look for a small number stored next to the host. Pseudocode shows it in hex; convert it with a tool, not in your head.
 3. Run `slk xrefs` on that function and on the global it fills, and decompile the users until you reach the socket code.

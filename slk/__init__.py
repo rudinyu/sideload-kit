@@ -1,2 +1,2 @@
 """sideload-kit: static + minimal-emulation toolkit for DLL side-loading chains."""
-__version__ = "0.6.0"
+__version__ = "0.7.0"
