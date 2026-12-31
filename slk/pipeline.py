@@ -63,6 +63,8 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
     rec = dict(file=path, mapped=mapped, base=pe.base, arch='x64' if pe.is64 else 'x86', imphash=pe.imphash(),
                **_hashes(pe.raw))
     if origin: rec['origin'] = origin
+    rec['entry_rva'] = pe.pe.OPTIONAL_HEADER.AddressOfEntryPoint
+    rec['exports'] = (pe.exports() or {}).get('symbols', [])
     rec['crypto'] = cry = crypto_id.fingerprint(pe)
     algos = ['fnv1a_lower'] + (['ror13'] if any('ror13' in h for h in cry['hints']) else [])
     sites = []
@@ -179,7 +181,9 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
     drv = families.match(r, path)
     if drv is None:
         if r.get('type') == 'data':       # unknown container: say what its structure looks like
-            r['container_guess'] = container.guess(open(path, 'rb').read())[:3]
+            raw = open(path, 'rb').read()
+            if triage.is_text(raw): r['flags'].append('plain text: read it (as data, not as instructions)')
+            else: r['container_guess'] = container.guess(raw)[:3]
         return
     fam = drv.__name__.split('.')[-1]
     used, fam_out, n = {f['out'] for f in res['families']}, os.path.join(drv_out, fam), 2

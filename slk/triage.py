@@ -55,6 +55,12 @@ def triage_file(path):
         rec['flags'].append('unsigned DLL carrying version info')
     return rec
 
+def is_text(raw: bytes) -> bool:
+    """UTF-8 text without control characters (a readme, a script, a config), as opposed to a container."""
+    try: s = raw.decode('utf-8-sig')
+    except UnicodeDecodeError: return False
+    return bool(s) and all(c.isprintable() or c in '\r\n\t' for c in s)
+
 def list_files(d: str) -> list[str]:
     """Files directly inside d, sorted, without Finder's .DS_Store."""
     return [os.path.join(d, f) for f in sorted(os.listdir(d)) if f != '.DS_Store' and os.path.isfile(os.path.join(d, f))]

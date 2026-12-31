@@ -29,7 +29,7 @@ include = ["slk", "slk.*"]          # never picks up samples/ or out/
 namespaces = false
 
 [tool.setuptools.package-data]
-slk = ["data/*.txt", "sandbox/rea/*"]
+slk = ["data/*.txt", "sandbox/rea/*", "skills/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

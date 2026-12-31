@@ -6,7 +6,7 @@
   apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against slk/data/api_names.txt
   strings FILE [--emu]       XOR brute force on .rdata/.data (+ emulated stack strings with --emu)
   crypto FILE                constant / rotation fingerprint
-  xrefs FILE VA              rip-relative references to VA
+  xrefs FILE VA              instructions that use, call or jump to VA
   carve FILE                 list embedded PEs + entropy map
   container FILE [--json]    guess an unknown container's structure (XOR'd length table, stub, ISO...)
   report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv + rules.yar
@@ -14,11 +14,13 @@
   yara CASE_DIR -o OUT       only the YARA draft (rules.yar) from apihash sites + crypto fingerprints
   family NAME FILE -o OUT    run one family driver directly (teniodl_db, rainmeter_bin); options: slk family NAME -h
   build-sandbox              build the VM image used by decompile (once)
+  skill [--install [DIR]]    print the guide that teaches any AI agent to use slk, or install it as an Agent Skill
 """
 import os, sys, json, argparse, contextlib
 from . import __version__, families
+import pefile
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea, skill
 
 def analyze(paths: list[str], out: str | None, fast: bool) -> None:
     """Everything slk can do for the given inputs, then a summary on stdout. Progress goes to stderr.
@@ -47,7 +49,7 @@ def main():
     s.add_argument('--fast', action='store_true', help='skip the slow steps: emulated stack strings and decompilation')
     s = sub.add_parser('triage'); s.add_argument('path'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('sig'); s.add_argument('file')
-    s = sub.add_parser('apihash'); s.add_argument('file'); s.add_argument('--algo', default='fnv1a_lower'); s.add_argument('--names', help='extra names file')
+    s = sub.add_parser('apihash'); s.add_argument('file'); s.add_argument('--algo', default='fnv1a_lower'); s.add_argument('--names', help='extra names file'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('strings'); s.add_argument('file'); s.add_argument('--emu', action='store_true'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('crypto'); s.add_argument('file'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
     s = sub.add_parser('xrefs'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0)); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
@@ -59,14 +61,19 @@ def main():
     drivers = {d.__name__.rsplit('.', 1)[-1]: d for d in families.DRIVERS}
     s = sub.add_parser('family', add_help=False); s.add_argument('name', choices=drivers); s.add_argument('args', nargs=argparse.REMAINDER)
     sub.add_parser('build-sandbox')
+    s = sub.add_parser('skill'); s.add_argument('--install', nargs='?', const=skill.SHARED_DIR, metavar='DIR', help=f'copy into DIR (default {skill.SHARED_DIR}, read by many agents; Claude Code reads ~/.claude/skills)')
+    s.add_argument('--force', action='store_true', help='replace a copy that differs')
     a = ap.parse_args()
-    def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
+    def load():
+        try: return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
+        except pefile.PEFormatError as ex:
+            raise SystemExit(f'{a.cmd}: {a.file} is not a PE file ({str(ex).strip(chr(39))}). For disk images and containers use `slk analyze`.')
     if a.cmd == 'analyze': analyze(a.paths, a.out, a.fast)
     elif a.cmd == 'triage':
         recs = triage.triage_dir(a.path) if os.path.isdir(a.path) else [triage.triage_file(a.path)]
         print(json.dumps(recs, indent=2, ensure_ascii=False) if a.json else report.triage_md(recs))
     elif a.cmd == 'sig':
-        print(json.dumps(authenticode.check(PEImage(a.file)), indent=2))
+        print(json.dumps(authenticode.check(load()), indent=2))
     elif a.cmd == 'apihash':
         pe = load(); names = apihash.load_names(open(a.names).read().split() if a.names else None)
         pairs = apihash.scan_seed_cmp_pairs(pe)
@@ -89,7 +96,9 @@ def main():
         print(json.dumps(crypto_id.fingerprint(load()), indent=2))
     elif a.cmd == 'xrefs':
         pe = load(); ins = disasm.text_instructions(pe)
-        for i in disasm.xrefs_to(ins, a.va): print(disasm.fmt(i))
+        refs = disasm.xrefs_to(ins, a.va)
+        for i in refs: print(disasm.fmt(i))
+        print(f'{len(refs)} direct references to {a.va:#x}')
     elif a.cmd == 'carve':
         d = open(a.file, 'rb').read()
         print('entropy map:', carve.entropy_map(d)); print('embedded PEs at:', list(carve.find_pe(d)))
@@ -114,6 +123,11 @@ def main():
         if any('error' in f for f in fns): raise SystemExit(1)
     elif a.cmd == 'family':
         drivers[a.name].main(a.args)
+    elif a.cmd == 'skill':
+        if a.install is None: print(skill.text(), end='')
+        else:
+            try: print(skill.install(a.install, a.force))
+            except FileExistsError as ex: raise SystemExit(f'skill: {ex}')
     elif a.cmd == 'build-sandbox':
         try: raise SystemExit(rea.build_image())
         except rea.SandboxError as ex: raise SystemExit(f'build-sandbox: {ex}')

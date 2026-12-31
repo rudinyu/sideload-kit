@@ -51,12 +51,18 @@ def _pe_blocks(res: dict):
     for d in res['derived']:
         if 'analysis' in d: yield os.path.relpath(d['path'], res['out_dir']), d['analysis']
 
+def entry_points(a: dict, limit: int = 20) -> str:
+    """'entry point: VA; exports: name VA, ...': where to start reading (or decompiling) a PE."""
+    ep = f'{a["base"] + a["entry_rva"]:x}' if a['entry_rva'] else 'none'
+    ex = [f'{s["name"] or "#%d" % s["ordinal"]} {a["base"] + s["rva"]:x}' for s in a['exports']]
+    return f'entry point: {ep}; exports: {", ".join(ex[:limit]) or "-"}' + (f' (+{len(ex) - limit} more)' if len(ex) > limit else '')
+
 def api_sequence(res: dict) -> str:
     out = []
     for name, a in _pe_blocks(res):
         hints = '; '.join(a['crypto']['hints']) or '-'
         consts = ', '.join(f'{k} x{v}' for k, v in list(a['crypto']['constants'].items())[:6]) or '-'
-        out.append(f'### {name}\ncrypto hints: {hints}  \nconstants: {consts}  \nsites: {len(a["api_sites"])}\n')
+        out.append(f'### {name}\ncrypto hints: {hints}  \nconstants: {consts}  \nsites: {len(a["api_sites"])}  \n{entry_points(a)}\n')
         rows = [dict(va=f'{s["va"]:x}', rva=f'{s["rva"]:#x}', seed=f'{s["seed"]:08x}', target=f'{s["target"]:08x}',
                      resolved=' / '.join(f'{al}: {", ".join(r)}' for al, r in s['resolved'].items()) or '?')
                 for s in a['api_sites']]

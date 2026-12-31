@@ -37,7 +37,9 @@ def rip_target(i):
     return None
 
 def xrefs_to(ins, target_va):
-    """Instructions whose rip-relative operand resolves to target_va."""
-    return [i for i in ins if rip_target(i) == target_va]
+    """Instructions that name target_va: rip-relative operands, and direct calls and jumps to it.
+    Indirect calls and pointers stored in data are not found."""
+    branch = lambda i: (i.mnemonic == 'call' or i.mnemonic[0] == 'j') and i.op_str == hex(target_va)
+    return [i for i in ins if rip_target(i) == target_va or branch(i)]
 
 def fmt(i): return "%x: %s %s" % (i.address, i.mnemonic, i.op_str)

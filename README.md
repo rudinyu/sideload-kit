@@ -43,8 +43,25 @@ minute per case. Decompilation needs `slk build-sandbox` once; without it that s
 summary says so. An address in the summary is a lead, not a verdict: legitimate host files carry their
 vendor's domains too, so check the source given next to it.
 
+## Use it from any AI agent
+The repo ships a guide that teaches an AI agent to run `slk`, follow up on the results, and report what is
+proven separately from what is guessed. It is an [Agent Skill](https://agentskills.io), an open format, and names no vendor.
+```
+slk skill --install                    # ~/.agents/skills, the shared folder: Codex, Gemini CLI, GitHub Copilot, ...
+slk skill --install ~/.claude/skills   # Claude Code reads its own folder
+slk skill --install DIR                # any other agent: its skills folder
+slk skill                              # print the guide
+```
+* **No skill support, but it has a shell**: tell the agent "run `slk skill` and follow it".
+* **Chat only, no shell**: run `slk analyze` yourself, then give the chat the printed guide and `report.md`.
+  That sends the case details to that service.
+
+An installed copy does not update itself: after `uv tool upgrade`, run `slk skill --install` again. A copy you
+edited is kept unless you add `--force`.
+
 ## Layout
 ```
+slk/skill.py              prints or installs slk/skills/sideload-analysis/SKILL.md, the guide for AI agents
 slk/_entry.py             the installed `slk` command: restarts under python -I
 slk-cli.py                the same CLI from a checkout (python3 -I slk-cli.py <cmd> ...)
 slk/pe_load.py        M0  PEImage: files AND memory-dumped images (mapped=True, base=)

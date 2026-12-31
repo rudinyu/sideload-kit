@@ -102,6 +102,9 @@ def test_real_decompile(pe64):
 
 
 @pytest.mark.sandbox
-def test_real_timeout_kills_the_vm(pe64):
+def test_real_timeout_kills_the_vm(pe64, monkeypatch):
+    names, real = [], rea.sandbox_argv                     # only our own VM: other analyses may be running
+    monkeypatch.setattr(rea, 'sandbox_argv', lambda d, name, *a, **k: names.append(name) or real(d, name, *a, **k))
     with pytest.raises(rea.SandboxError, match='timed out'): rea.decompile(pe64, [pe64.base + 0x1030], timeout=3)
-    assert 'slk-rea-' not in subprocess.run(['container', 'list', '--all'], capture_output=True, text=True).stdout.replace('slk-rea-probe', '')
+    listed = subprocess.run(['container', 'list', '--all'], capture_output=True, text=True).stdout
+    assert len(names) == 1 and names[0].startswith('slk-rea-') and names[0] not in listed

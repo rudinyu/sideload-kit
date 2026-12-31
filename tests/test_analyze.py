@@ -73,3 +73,35 @@ def test_stack_strings_narrow_and_wide():
     off = pe.rva2off(fx.rvas['xor33']); d[off:off + len(code)] = code
     got = [s for _, s in strings_x.emulated_stack_strings(PEImage(data=bytes(d)))]
     assert b'stackstr' in got and b'W:wideend!' in got
+
+
+def test_report_says_where_to_start_and_what_is_plain_text(tmp_path, fx64):
+    from slk import report
+    (tmp_path / 'fixture.dll').write_bytes(fx64.data); (tmp_path / 'README.txt').write_text('請讀我\nhello')
+    md = report.report_md(pipeline.run_case(str(tmp_path), str(tmp_path / 'o')))
+    assert 'entry point: none; exports: ' in md and 'Run 180001030' in md
+    assert 'plain text: read it' in md and 'structure guess' not in md
+
+
+def test_xrefs_says_when_there_are_none(fx64_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, '-I', os.path.join(root, 'slk-cli.py'), 'xrefs', fx64_path, '0x180002000'], capture_output=True, text=True)
+    assert r.stdout.strip() == '0 direct references to 0x180002000'
+
+
+def test_xrefs_finds_direct_calls():
+    from types import SimpleNamespace as I
+    from slk import disasm
+    ins = [I(mnemonic='call', op_str='0x1000', operands=[]), I(mnemonic='jne', op_str='0x1000', operands=[]), I(mnemonic='mov', op_str='0x1000', operands=[])]
+    real, disasm.rip_target = disasm.rip_target, lambda i: None
+    try: assert disasm.xrefs_to(ins, 0x1000) == ins[:2]
+    finally: disasm.rip_target = real
+
+
+def test_non_pe_input_gets_a_clear_message(tmp_path):
+    import subprocess, sys
+    f = tmp_path / 'x.img'; f.write_bytes(b'\0' * 4096)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, '-I', os.path.join(root, 'slk-cli.py'), 'sig', str(f)], capture_output=True, text=True)
+    assert r.returncode == 1 and 'is not a PE file' in r.stderr and 'Traceback' not in r.stderr
