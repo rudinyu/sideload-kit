@@ -4,3 +4,4 @@ out/
 samples/
 *.bin
 *.pe_
+.venv/
