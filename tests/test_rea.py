@@ -31,7 +31,7 @@ def test_fails_closed_without_runtime_or_image(monkeypatch, pe64):
     with pytest.raises(rea.SandboxError, match='only runs inside'): rea.decompile(pe64, [pe64.base + 0x1030])
     monkeypatch.setattr(rea.shutil, 'which', lambda n: '/x/' + n)
     monkeypatch.setattr(rea.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 1))
-    with pytest.raises(rea.SandboxError, match='build.sh'): rea.decompile(pe64, [pe64.base + 0x1030])
+    with pytest.raises(rea.SandboxError, match='build-sandbox'): rea.decompile(pe64, [pe64.base + 0x1030])
 
 
 def test_parse_output_is_defensive():

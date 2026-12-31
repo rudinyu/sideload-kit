@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build / extend data/api_names.txt from a directory of Windows binaries (e.g. a System32 copy).
+"""Build / extend slk/data/api_names.txt from a directory of Windows binaries (e.g. a System32 copy).
 
-    python3 -I tools/build_api_names.py <dir> [-o data/api_names.txt] [--dry-run]
+    python3 -I tools/build_api_names.py <dir> [-o slk/data/api_names.txt] [--dry-run]
 
 Walks <dir> recursively, parses every *.dll/*.exe/*.drv/*.sys with pefile (export directory
 only, nothing is executed), collects every named export plus the module file names themselves
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import pefile
 
 EXTS = ('.dll', '.exe', '.drv', '.sys')
-DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'api_names.txt')
+DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'slk', 'data', 'api_names.txt')
 
 
 def exports_of(path: str) -> set[str]:
@@ -58,7 +58,7 @@ def merge_names(existing_lines: list[str], new_names: set[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('dir', help='directory holding Windows binaries (recursed)')
-    ap.add_argument('-o', '--out', default=DEFAULT_OUT, help='dictionary file to merge into (default data/api_names.txt)')
+    ap.add_argument('-o', '--out', default=DEFAULT_OUT, help='dictionary file to merge into (default slk/data/api_names.txt)')
     ap.add_argument('--dry-run', action='store_true', help='print counts only, write nothing')
     a = ap.parse_args(argv)
     new, scanned, failed = collect(a.dir)

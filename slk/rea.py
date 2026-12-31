@@ -6,7 +6,7 @@ one read-only mount holding a copy of the sample. Results come back over stdout 
 is not available the call FAILS; there is deliberately no option to run REA outside it.
 REA can also launch or debug a target. Only `rea decompile` is ever invoked (see _SCRIPT), and nothing
 from the caller reaches the command line except addresses formatted from ints.
-Addresses are VAs; every result also carries the RVA. Build the image with sandbox/rea/build.sh.
+Addresses are VAs; every result also carries the RVA. Build the image with `slk build-sandbox`.
 """
 from __future__ import annotations
 import json, os, re, shutil, subprocess, tempfile, time, uuid
@@ -44,7 +44,14 @@ def check_available() -> None:
         raise SandboxError("Apple's `container` is not installed; REA only runs inside it")
     try: r = subprocess.run(['container', 'image', 'inspect', IMAGE], capture_output=True, timeout=30)
     except subprocess.TimeoutExpired: raise SandboxError('`container` does not respond; try `container system start`') from None
-    if r.returncode: raise SandboxError(f'image {IMAGE} not found or `container` not running; run sandbox/rea/build.sh')
+    if r.returncode: raise SandboxError(f'image {IMAGE} not found or `container` not running; run `slk build-sandbox`')
+
+def build_image() -> int:
+    """Build the sandbox image from the definition shipped in slk/sandbox/rea/ (needs network and a
+    local Ghidra 12.2+, which is only copied). Returns the exit status of build.sh."""
+    if not shutil.which('container'): raise SandboxError("Apple's `container` is not installed")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sandbox', 'rea', 'build.sh')
+    return subprocess.run(['/bin/sh', script], env=dict(os.environ, SLK_REA_IMAGE=IMAGE)).returncode
 
 def _run_vm(target: bytes, addrs: list[str], timeout: float) -> str:
     """Boot one VM over a private read-only copy of target and return its stdout. The VM is killed on

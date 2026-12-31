@@ -1,8 +1,8 @@
 """P2: family dispatch, driver analyze() shape and the report pipeline on a synthetic case dir."""
 import csv, os, struct
 import pytest
-import families
-from families import teniodl_db, rainmeter_bin
+from slk import families
+from slk.families import teniodl_db, rainmeter_bin
 from slk import pipeline, report, triage
 
 

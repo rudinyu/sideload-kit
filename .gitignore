@@ -5,3 +5,6 @@ samples/
 *.bin
 *.pe_
 .venv/
+build/
+dist/
+*.egg-info/

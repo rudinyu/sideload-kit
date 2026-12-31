@@ -1,24 +1,27 @@
-"""CLI:  python3 -I -m slk <cmd> ...
+"""CLI:  slk <cmd> ...   (from a checkout: python3 -I slk-cli.py <cmd> ...)
 
   triage DIR|FILE            classify files (host / side-load DLL / container), signatures, flags
   sig FILE                   Authenticode check only
-  apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against data/api_names.txt
+  apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against slk/data/api_names.txt
   strings FILE [--emu]       XOR brute force on .rdata/.data (+ emulated stack strings with --emu)
   crypto FILE                constant / rotation fingerprint
   xrefs FILE VA              rip-relative references to VA
   carve FILE                 list embedded PEs + entropy map
   container FILE [--json]    guess an unknown container's structure (XOR'd length table, stub, ISO...)
   report CASE_DIR -o OUT     whole chain: triage -> sig -> apihash -> crypto -> family driver -> strings; report.md + iocs.csv + rules.yar
-  decompile FILE VA [VA..]   Ghidra pseudocode of the functions at VA, via REA in an offline VM (sandbox/rea/)
+  decompile FILE VA [VA..]   Ghidra pseudocode of the functions at VA, via REA in an offline VM
   yara CASE_DIR -o OUT       only the YARA draft (rules.yar) from apihash sites + crypto fingerprints
-Family drivers live in families/ (teniodl_db.py, rainmeter_bin.py).
+  family NAME FILE -o OUT    run one family driver directly (teniodl_db, rainmeter_bin); options: slk family NAME -h
+  build-sandbox              build the VM image used by decompile (once)
 """
-import sys, os, json, argparse
+import os, json, argparse
+from . import __version__, families
 from .pe_load import PEImage
 from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--version', action='version', version=f'slk {__version__}')
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('triage'); s.add_argument('path'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('sig'); s.add_argument('file')
@@ -31,6 +34,9 @@ def main():
     s = sub.add_parser('report'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True); s.add_argument('--emu-strings', action='store_true'); s.add_argument('--json', action='store_true'); s.add_argument('--decompile', type=int, nargs='?', const=5, default=0, metavar='N', help='decompile the N busiest loader functions per PE in the REA sandbox (default 5)')
     s = sub.add_parser('decompile'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0), nargs='+'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0)); s.add_argument('--timeout', type=float, default=600); s.add_argument('--json', action='store_true')
     s = sub.add_parser('yara'); s.add_argument('case_dir'); s.add_argument('-o', '--out', required=True)
+    drivers = {d.__name__.rsplit('.', 1)[-1]: d for d in families.DRIVERS}
+    s = sub.add_parser('family', add_help=False); s.add_argument('name', choices=drivers); s.add_argument('args', nargs=argparse.REMAINDER)
+    sub.add_parser('build-sandbox')
     a = ap.parse_args()
     def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
     if a.cmd == 'triage':
@@ -83,6 +89,11 @@ def main():
         else:
             for f in fns: print(f'// function VA {f["va"]:#x} RVA {f["rva"]:#x}\n' + (f.get('code') or f'// ERROR: {f["error"]}\n'))
         if any('error' in f for f in fns): raise SystemExit(1)
+    elif a.cmd == 'family':
+        drivers[a.name].main(a.args)
+    elif a.cmd == 'build-sandbox':
+        try: raise SystemExit(rea.build_image())
+        except rea.SandboxError as ex: raise SystemExit(f'build-sandbox: {ex}')
     elif a.cmd == 'yara':
         print('wrote', yara_gen.write_rules(pipeline.run_case(a.case_dir, a.out), a.out))
 if __name__ == '__main__': main()

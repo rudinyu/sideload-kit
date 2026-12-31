@@ -1,6 +1,6 @@
 """Family drivers tested without real containers: the stream cipher is its own inverse."""
 import struct
-from families import teniodl_db
+from slk.families import teniodl_db
 
 
 def test_teniodl_decrypt_roundtrip():

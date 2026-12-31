@@ -6,8 +6,7 @@ Cipher:    ChaCha variant — 12 rounds (6 double rounds), QR rotations 16/11/8/
 Key/nonce are literals in the DLL's loader; override with --key/--nonce if a new build changes them.
 """
 import struct, sys, os, argparse
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from slk.carve import entropy, find_pe, score_plaintext
+from ..carve import entropy, find_pe, score_plaintext
 
 M = 0xffffffff
 CONSTS = (0x9e3779b9, 0x7f4a7c15, 0xb5297a4d, 0x1b56c4e9)
@@ -80,14 +79,13 @@ def analyze(container_path: str, out_dir: str, ctr_search: int = 8, **cipher_kw)
         off += len(b)
     return res
 
-def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('db'); ap.add_argument('-o', '--out', default='out_db')
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='slk family teniodl_db'); ap.add_argument('db'); ap.add_argument('-o', '--out', default='out_db')
     ap.add_argument('--ctr-search', type=int, default=8, help='try counters 0..N-1 per blob and keep the best')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     r = analyze(a.db, a.out, a.ctr_search)
     print('sizes', tuple(r['sizes']), 'trailer', r['trailer_len'], 'bytes')
     for b in r['blobs']:
         pes = [x['offset'] for x in b['pes']]
         print(f'blob{b["index"]}: {b["size"]} bytes ctr={b["ctr"]} entropy={b["entropy"]:.2f} embedded PE at {pes or "-"} -> {b["path"]}')
         for x in b['pes']: print('   carved', x['path'])
-if __name__ == '__main__': main()

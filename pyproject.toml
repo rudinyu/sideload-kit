@@ -1,4 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sideload-kit"
+description = "Static analysis and minimal emulation toolkit for DLL side-loading chains"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["pefile>=2023.2.7", "capstone>=5.0", "unicorn>=2.0"]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/rudinyu/sideload-kit"
+
+[project.scripts]
+slk = "slk._entry:cli"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools.dynamic]
+version = { attr = "slk.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["slk", "slk.*"]          # never picks up samples/ or out/
+namespaces = false
+
+[tool.setuptools.package-data]
+slk = ["data/*.txt", "sandbox/rea/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -m 'not sandbox'"
-markers = ["sandbox: boots the real slk-rea VM (needs sandbox/rea/build.sh); run with -m sandbox"]
+markers = ["sandbox: boots the real slk-rea VM (needs `slk build-sandbox`); run with -m sandbox"]

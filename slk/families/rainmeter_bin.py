@@ -6,12 +6,11 @@ Step 2  config:  locate the 0xA94 config blob (xref with 'cmp rdx,0xa94'), emula
                  the decrypt routine with HeapAlloc/memcpy served in Python, parse fields.
 """
 import sys, os, struct, argparse, re
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from slk.pe_load import PEImage
-from slk.emu import Emu, BUILTIN
-from slk.apihash import ror13, load_names, scan_imm_calls, resolve
-from slk.disasm import engine, text_instructions, rip_target
-from slk.carve import entropy
+from ..pe_load import PEImage
+from ..emu import Emu, BUILTIN
+from ..apihash import ror13, load_names, scan_imm_calls, resolve
+from ..disasm import engine, text_instructions, rip_target
+from ..carve import entropy
 from unicorn.x86_const import *
 
 def find_resolver(d: bytes, window: int = 0x1000) -> tuple[int | None, int | None]:
@@ -30,7 +29,7 @@ def find_resolver(d: bytes, window: int = 0x1000) -> tuple[int | None, int | Non
 
 def is_candidate(raw: bytes) -> bool:
     """Byte-level test for this container: not a PE and starts with x64 code (the ror13 stub)."""
-    from slk.carve import looks_like_code_x64
+    from ..carve import looks_like_code_x64
     return len(raw) > 0x1000 and raw[:2] != b'MZ' and looks_like_code_x64(raw[:8])
 
 def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_off: int | None = None,
@@ -149,12 +148,11 @@ def analyze(container_path: str, out_dir: str, entry_off: int | None = None, res
                 inner={k: u[k] for k in ('path', 'base', 'entry', 'size', 'imports_resolved')},
                 config=ci, parsed=parse_config(cfg), stages=stages)
 
-def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('bin'); ap.add_argument('-o', '--out', default='out_rainmeter')
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='slk family rainmeter_bin'); ap.add_argument('bin'); ap.add_argument('-o', '--out', default='out_rainmeter')
     ap.add_argument('--resolver-off', type=lambda x: int(x, 0), help='BIN file offset of the ror13 resolver (skip detection)')
     ap.add_argument('--entry-off', type=lambda x: int(x, 0), help='BIN file offset to start emulating at (default 0)')
     ap.add_argument('--window', type=lambda x: int(x, 0), default=0x1000, help='bytes scanned for the ror13 stub')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     r = analyze(a.bin, a.out, entry_off=a.entry_off, resolver_off=a.resolver_off, window=a.window)
     import json; print(json.dumps(r['parsed'], ensure_ascii=False, indent=2))
-if __name__ == '__main__': main()

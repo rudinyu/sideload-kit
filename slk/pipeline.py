@@ -11,13 +11,10 @@ Conventions in the result dict:
   * 'offset' alone = file offset (carved PEs, plain strings, IOCs)
 """
 from __future__ import annotations
-import os, re, sys, hashlib
+import os, re, hashlib
 from .pe_load import PEImage
-from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea
+from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _ROOT not in sys.path: sys.path.insert(0, _ROOT)
-import families  # noqa: E402
 
 # --- IOC patterns -------------------------------------------------------------------------
 _TLDS = 'com|net|org|info|biz|io|cc|co|me|top|xyz|buzz|bond|site|online|club|vip|shop|live|cn|tw|hk|ru|kr|jp|us|uk|de|pw|tk|ml|ga|cf|gq|icu|cyou|sbs|lol|fun'

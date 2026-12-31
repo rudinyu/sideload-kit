@@ -13,17 +13,28 @@ Built from two real cases (Dec 2026):
   (ordinal 8) + `Rainmeter.bin` (ror13 stub + Huffman) → inner DLL with ChaCha20 config (WSS C2).
 
 ## Install
+Needs Python 3.11+. This puts a `slk` command on your PATH, in its own environment:
 ```
-pip install -r requirements.txt       # pefile capstone unicorn ; openssl CLI optional (cert subjects)
-pip install -r requirements-dev.txt   # pytest (tests use hand-built PE fixtures, no real samples)
+uv tool install git+https://github.com/rudinyu/sideload-kit      # or: pipx install git+https://...
+uv tool install /path/to/checkout                                # from a local copy
+uv tool upgrade sideload-kit
+uv tool uninstall sideload-kit
+```
+`slk` restarts itself under `python -I`, so files lying next to a sample (`json.py`, ...) or on `PYTHONPATH`
+are not imported. The openssl CLI is optional (certificate subjects). Keep samples in their own directory
+(`samples/<case>/`) and outputs in `out/<case>/`; both are gitignored in this repo.
+
+From a checkout, without installing:
+```
+pip install -r requirements-dev.txt -r requirements.txt    # in a venv; tests use hand-built PE files, no samples
+python3 -I slk-cli.py <cmd> ...                            # same as `slk <cmd> ...`
 python3 -I -m pytest
 ```
-Always run with `python3 -I` and keep samples in their own directory (`samples/<case>/`, gitignored;
-outputs go to `out/<case>/`, also gitignored).
 
 ## Layout
 ```
-slk-cli.py            launcher (python3 -I slk-cli.py <cmd> ...)
+slk/_entry.py             the installed `slk` command: restarts under python -I
+slk-cli.py                the same CLI from a checkout (python3 -I slk-cli.py <cmd> ...)
 slk/pe_load.py        M0  PEImage: files AND memory-dumped images (mapped=True, base=)
 slk/disasm.py         M0  capstone helpers: xrefs_to(), split_functions(), rip_target()
 slk/triage.py         M1  classify host / side-load DLL / container, flags
@@ -41,35 +52,35 @@ slk/pipeline.py       M8  run_case(): the whole chain over a case directory → 
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
 slk/rea.py            M9  optional: Ghidra pseudocode via REA, only inside an offline throw-away VM
-sandbox/rea/              image definition for that VM (Containerfile, npm lockfile, build.sh)
-families/__init__.py      DRIVERS + match(): picks a driver by the container's bytes, not its name
-families/teniodl_db.py    zymophore.db container: header XOR 0xAA, 4 blobs, ChaCha-variant, ctr=index+1
-families/rainmeter_bin.py Rainmeter.bin: emulate ror13 stub → dump inner DLL → emulate config decrypt → parse
-data/api_names.txt        export-name dictionary for hash resolution (extend with tools/build_api_names.py)
-tools/build_api_names.py  harvest export names from a System32 copy into data/api_names.txt
+slk/sandbox/rea/          image definition for that VM (Containerfile, npm lockfile, build.sh)
+slk/families/__init__.py  DRIVERS + match(): picks a driver by the container's bytes, not its name
+slk/families/teniodl_db.py     zymophore.db container: header XOR 0xAA, 4 blobs, ChaCha-variant, ctr=index+1
+slk/families/rainmeter_bin.py  Rainmeter.bin: emulate ror13 stub → dump inner DLL → emulate config decrypt → parse
+slk/data/api_names.txt    export-name dictionary for hash resolution (extend with tools/build_api_names.py)
+tools/build_api_names.py  harvest export names from a System32 copy into slk/data/api_names.txt (repo checkout only)
 tests/                    pytest suite; tests/fixtures/pe_writer.py builds x64 + x86 DLLs from bytes,
                           tests/test_iso9660.py builds a tiny ISO 9660 image around them
 ```
 
 ## Workflow (what the modules give you, in order)
 ```
-python3 -I slk-cli.py triage  samples/case1/            # who is host, who is loader, who is container
-python3 -I slk-cli.py sig     samples/case1/x.dll        # 'hash-mismatch' = patched after signing
-python3 -I slk-cli.py apihash samples/case1/x.dll        # mov/cmp seed pairs → API names
-python3 -I slk-cli.py crypto  samples/case1/x.dll        # FNV prime? ChaCha rotations standard or custom?
-python3 -I slk-cli.py xrefs   samples/case1/x.dll 0x180041ebf
-python3 -I families/teniodl_db.py samples/case1/payload.db -o out/case1
-python3 -I slk-cli.py carve   out/case1/blob3.bin        # embedded PE?
-python3 -I slk-cli.py strings out/case1/blob3_pe_4841.pe_ --emu   # XOR tables + stack strings (C2, keys, CLSIDs)
-python3 -I families/rainmeter_bin.py samples/case2/Rainmeter.bin -o out/case2
-python3 -I slk-cli.py container samples/case3/unknown.dat   # no driver yet? guess the layout first
+slk triage  samples/case1/            # who is host, who is loader, who is container
+slk sig     samples/case1/x.dll        # 'hash-mismatch' = patched after signing
+slk apihash samples/case1/x.dll        # mov/cmp seed pairs → API names
+slk crypto  samples/case1/x.dll        # FNV prime? ChaCha rotations standard or custom?
+slk xrefs   samples/case1/x.dll 0x180041ebf
+slk family teniodl_db samples/case1/payload.db -o out/case1
+slk carve   out/case1/blob3.bin        # embedded PE?
+slk strings out/case1/blob3_pe_4841.pe_ --emu   # XOR tables + stack strings (C2, keys, CLSIDs)
+slk family rainmeter_bin samples/case2/Rainmeter.bin -o out/case2
+slk container samples/case3/unknown.dat   # no driver yet? guess the layout first
 ```
 For a dump from memory: add `--mapped --base 0x180000000` to `apihash/strings/crypto/xrefs`.
 
 ### One-shot report
 ```
-python3 -I slk-cli.py report samples/case1/ -o out/case1/          # add --emu-strings for stack strings (slow)
-python3 -I slk-cli.py yara   samples/case1/ -o out/case1/          # only rules.yar
+slk report samples/case1/ -o out/case1/          # add --emu-strings for stack strings (slow)
+slk yara   samples/case1/ -o out/case1/          # only rules.yar
 ```
 `report` runs triage → sig → apihash → crypto → the matching family driver (`families.match` decides
 by the container's bytes) → strings on every input, carved and dumped PE, and writes to `out/case1/`:
@@ -96,10 +107,10 @@ where `<offset>` is the file offset of the file's data inside the image; table 3
 are third-party code fed with malware, so `slk` runs it only inside an Apple `container` VM.
 Needs macOS on Apple silicon, `container`, and a local Ghidra 12.2 (Homebrew's, or `GHIDRA_INSTALL_DIR`).
 ```
-sandbox/rea/build.sh                                                  # once; needs network, about 2 minutes
-python3 -I slk-cli.py decompile samples/case1/x.dll 0x180041170       # any VA inside the function (x64)
-python3 -I slk-cli.py decompile out/case2/inner_mapped.bin 0x451165c4 --mapped --base 0x450b2000
-python3 -I slk-cli.py report samples/case1/ -o out/case1/ --decompile # + section 5: 5 busiest loader functions per PE
+slk build-sandbox                                                     # once; needs network, about 2 minutes
+slk decompile samples/case1/x.dll 0x180041170       # any VA inside the function (x64)
+slk decompile out/case2/inner_mapped.bin 0x451165c4 --mapped --base 0x450b2000
+slk report samples/case1/ -o out/case1/ --decompile # + section 5: 5 busiest loader functions per PE
 python3 -I -m pytest -m sandbox                                       # boots the VM and probes its limits
 ```
 * **Isolation**: one VM per call; no network or DNS, all capabilities dropped, non-root, read-only root
@@ -123,7 +134,7 @@ e.run_function(0x400000, [0x1234])        # mov eax,[esp+4]; xor eax,0x55; ret  
 ### Extending the API dictionary
 ```
 python3 -I tools/build_api_names.py /path/to/System32-copy --dry-run   # counts only
-python3 -I tools/build_api_names.py /path/to/System32-copy             # merge into data/api_names.txt
+python3 -I tools/build_api_names.py /path/to/System32-copy             # merge into slk/data/api_names.txt
 ```
 Parses export directories with pefile only (nothing is executed), adds the module file names
 (loaders hash those too), keeps comment lines, de-duplicates and sorts. `apihash.resolve()` builds one

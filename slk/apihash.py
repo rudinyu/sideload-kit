@@ -1,7 +1,7 @@
 """Module 3: API-hash resolution.
 
 Hash functions are pluggable. Each takes (name: str, seed: int) -> int.
-Dictionary of export names lives in data/api_names.txt (one per line); add
+Dictionary of export names lives in slk/data/api_names.txt (one per line); add
 module names (kernel32.dll ...) there too, since many loaders hash both.
 """
 import re, os
@@ -37,10 +37,10 @@ def crc32(name, seed=0):
 
 ALGOS = dict(fnv1a_lower=fnv1a_lower, fnv1a=fnv1a, ror13=ror13, ror13_utf16=ror13_utf16, djb2=djb2, crc32=crc32)
 
-DEFAULT_NAMES_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'api_names.txt')
+DEFAULT_NAMES_PATH = os.path.join(os.path.dirname(__file__), 'data', 'api_names.txt')
 
 def load_names(extra: Iterable[str] | None = None, path: str | None = None) -> set[str]:
-    """Export-name dictionary: data/api_names.txt (or `path`) plus `extra`; Nt* names get Zw twins.
+    """Export-name dictionary: slk/data/api_names.txt (or `path`) plus `extra`; Nt* names get Zw twins.
     Comment lines (#...) and blanks are skipped."""
     p = path or DEFAULT_NAMES_PATH
     names: set[str] = set()

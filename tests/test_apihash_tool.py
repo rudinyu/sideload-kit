@@ -40,7 +40,7 @@ def test_merge_names_keeps_comments_dedups_sorts():
 
 def test_tool_dry_run_and_merge_into_copy(fx64_path, tmp_path):
     d = tmp_path / 'sys32'; d.mkdir(); shutil.copy(fx64_path, d / 'fixture.dll')
-    dic = tmp_path / 'api_names.txt'; shutil.copy(os.path.join(ROOT, 'data', 'api_names.txt'), dic)
+    dic = tmp_path / 'api_names.txt'; shutil.copy(os.path.join(ROOT, 'slk', 'data', 'api_names.txt'), dic)
     orig = dic.read_text().splitlines()
     comments = [l for l in orig if l.startswith('#')]
     before = len({l.strip() for l in orig if l.strip() and not l.startswith('#')})
