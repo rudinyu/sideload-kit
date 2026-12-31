@@ -78,7 +78,7 @@ def test_iocs_csv(result, case):
     rows = result['csv']
     assert set(rows[0]) == set(report.IOC_COLS)
     sha = {r['source'] for r in rows if r['indicator_type'] == 'sha256'}
-    assert {'fixture.dll', 'zymophore.db', 'noise.dat', os.path.join('teniodl_db', 'blob3_pe_64.pe_')} <= sha
+    assert {'fixture.dll', 'zymophore.db', 'noise.dat', 'teniodl_db/blob3_pe_64.pe_'} <= sha
     urls = [r for r in rows if r['indicator_type'] == 'url' and r['indicator_value'] == 'http://fixture.example/c2']
     assert urls and all(r['package'] == os.path.basename(case['dir']) and r['handling'] == 'TLP:AMBER' for r in urls)
     assert any('.rdata+0x0' in r['source'] for r in urls)
