@@ -66,25 +66,38 @@ Flagged files
   zymophore.db: encrypted/compressed container (entropy>7.9)
 
 Network
-  ipv4         112[.]213[.]111[.]93   [teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
-  port         9090   [teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
-  domain       p2pupdate[.]gamedl[.]qq[.]com   [TenioDL_core.dll file offset 0x52250]
+  ipv4         112[.]213[.]111[.]93   [unpacked payload: teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
+  port         9090   [unpacked payload: teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
+  domain       p2pupdate[.]gamedl[.]qq[.]com   [signed file, changed after signing: TenioDL_core.dll file offset 0x52250]
 ```
 
 - **Flagged files:** the DLL was changed after it was signed, and the data file is encrypted.
-- **Network:** the text in brackets says where each address was found, and that decides what it means. The first
+- **Network:** the text in brackets says what kind of file each address was found in, then where. The first
   was hidden in the unpacked payload: a strong lead. The domain is in a tampered copy of a Tencent DLL and looks
   like the vendor's own update server: check before blocking it.
 - **`inferred` port:** `slk` found the number beside the address in the code and followed it to the network calls. It is
   the built-in default, and here the program can switch to another one while running.
 - **Incomplete** or **Skipped**, if shown, lists what could not be checked.
 
+Use `found_in`, shown in the brackets above and as the last column of `iocs.csv`, to decide what to check first:
+
+| `found_in` | Meaning |
+|---|---|
+| `decrypted config`, `unpacked payload` | From the hidden malware itself. The strongest leads |
+| `unsigned file`, `data file` | No signature to go by. Check each one |
+| `signed file, changed after signing` | A mix of the vendor's data and the attacker's. Check each one |
+| `signed file, hash matches` | Most likely the vendor's own. Do not block without checking |
+| `signed file, hash not checked` | `slk` could not read the signature. Treat it as unsigned |
+
+`found_in` is a fact, not a verdict. Attackers also use genuine signed programs, and `slk` does not check who signed a file.
+It also does not search the signature block of a signed file, where data can be hidden without breaking the signature.
+
 An empty result does not mean the file is safe. It can be a family `slk` does not know.
 
 | File | Use |
 |---|---|
 | `report.md` | The full report, with the position of every finding |
-| `iocs.csv` | Hashes and addresses for blocking and searching. Copy values from here, not by hand |
+| `iocs.csv` | Hashes and addresses for blocking and searching. Copy values from here, not by hand. `found_in` says what kind of file each came from |
 | `rules.yar` | A draft YARA rule. Test it on clean files first |
 | Other folders | Unpacked payloads and pseudocode. Handle as malware |
 

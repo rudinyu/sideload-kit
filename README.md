@@ -122,7 +122,10 @@ by the container's bytes) → strings on every input, carved and dumped PE, and 
   (per driver: input offset, cipher, key source, output; unknown containers get `structure guess`
   rows from `slk/container.py`), 4. config / IOCs (C2, service names, paths, pdb, mutex, CLSID,
   each with section+offset, file offset or RVA).
-* `iocs.csv` — `indicator_type, indicator_value, package, source, handling, note`.
+* `iocs.csv` — `indicator_type, indicator_value, package, source, handling, note, found_in`. `found_in` is the kind of
+  file the value was read from (`FOUND_IN` in `slk/report.py`), also in table 4 and the summary. `signed file, hash matches`
+  means unchanged since signing: the certificate chain and the signer are not verified. Strings
+  inside the certificate table are skipped (CA URLs), so data hidden there is not reported.
 * `rules.yar` — DRAFT YARA: one `_apihash` rule per PE from the actual `mov reg, seed … cmp reg, target`
   bytes (≤ 20 resolved sites, each commented with the API name and RVAs) and one `_crypto` rule from
   the rotation amounts and cipher constants. Prune before deploying; no YARA compiler is required.

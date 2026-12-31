@@ -65,24 +65,37 @@ Flagged files
   zymophore.db: encrypted/compressed container (entropy>7.9)
 
 Network
-  ipv4         112[.]213[.]111[.]93   [teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
-  port         9090   [teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
-  domain       p2pupdate[.]gamedl[.]qq[.]com   [TenioDL_core.dll file offset 0x52250]
+  ipv4         112[.]213[.]111[.]93   [unpacked payload: teniodl_db/blob3_pe_4841.pe_ stack string in fn 140003680]
+  port         9090   [unpacked payload: teniodl_db/blob3_pe_4841.pe_ constant at 1400036b2 in fn 140003680; inferred: stored beside 112[.]213[.]111[.]93; its users reach htons in fn 140005c00; built-in default, other code can replace it]
+  domain       p2pupdate[.]gamedl[.]qq[.]com   [signed file, changed after signing: TenioDL_core.dll file offset 0x52250]
 ```
 
 - **Flagged files（可疑檔案）：** DLL 在簽章之後被改過，資料檔則是加密的。
-- **Network（網路位址）：** 方括號裡是位址的來源，這決定了它代表什麼。第一個藏在解出來的惡意程式裡，是很強的線索。
+- **Network（網路位址）：** 方括號裡先寫位址來自哪一種檔案，再寫位置。第一個藏在解出來的惡意程式裡，是很強的線索。
   網域則在被竄改的騰訊 DLL 裡，看起來是原廠的更新伺服器，封鎖前要先查證。
 - **標示 `inferred` 的連接埠：** 這是推論出來的。`slk` 在程式碼裡找到存在位址旁邊的數字，並追到連線的地方。
   它是程式內建的預設值，這個案例在執行時可能會換成別的。
 - 如果出現 **Incomplete** 或 **Skipped**，後面會列出沒能檢查的部分。
+
+`found_in` 就是上面方括號裡的來源，也是 `iocs.csv` 的最後一欄，可以用來決定先查哪些：
+
+| `found_in` | 意思 |
+|---|---|
+| `decrypted config`, `unpacked payload` | 來自解密後的設定檔或惡意程式，是最強的線索 |
+| `unsigned file`, `data file` | 沒有簽章可以參考，要逐一查證 |
+| `signed file, changed after signing` | 簽章後被改過，原廠和攻擊者的內容混在一起，要逐一查證 |
+| `signed file, hash matches` | 多半是原廠自己的內容，沒查證前不要封鎖 |
+| `signed file, hash not checked` | `slk` 讀不懂這個簽章，請當成沒有簽章 |
+
+`found_in` 只說明來源，不是判決。攻擊者也會利用真正的簽章程式，而且 `slk` 不會檢查簽章的人是誰。
+它也不會搜尋檔案的簽章區，那裡可以藏資料而不破壞簽章。
 
 沒有找到東西不代表檔案安全，也可能是 `slk` 還不認得的家族。
 
 | 檔案 | 用途 |
 |---|---|
 | `report.md` | 完整報告，每項發現都附上位置 |
-| `iocs.csv` | 雜湊值和位址，用來封鎖和搜尋。請從這裡複製，不要手動輸入 |
+| `iocs.csv` | 雜湊值和位址，用來封鎖和搜尋。請從這裡複製，不要手動輸入。`found_in` 欄寫明每一筆來自哪一種檔案 |
 | `rules.yar` | YARA 規則草稿，使用前先用正常檔案測試 |
 | 其他資料夾 | 解出來的惡意程式和虛擬碼，請當成惡意程式處理 |
 

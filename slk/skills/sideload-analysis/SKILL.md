@@ -60,7 +60,10 @@ files sit in a folder named after the family, and pseudocode is in `decompiled/`
 Read these with care:
 
 - **An address is a lead until you know who wrote it.** Host programs carry their vendor's update domains. One from
-  a decrypted config or an unpacked payload is strong; one from a signed host's own strings is weak.
+  a decrypted config or an unpacked payload is strong; one from a signed host's own strings is weak. `found_in`
+  (table 4, `iocs.csv` and the summary's brackets) states this for every value. It is a fact, not a verdict:
+  `signed file, changed after signing` mixes vendor and attacker strings, so check those one by one, and
+  `signed file, hash matches` does not say who signed the file.
 - **A valid signature on the EXE clears only the EXE.** Side-loading borrows a genuine program.
 - **"Incomplete", "Skipped" and `ANALYSIS FAILED` lines limit the conclusion.** Carry them into your answer.
 - **Finding nothing is not proof of safety.** It can mean a family `slk` does not know.

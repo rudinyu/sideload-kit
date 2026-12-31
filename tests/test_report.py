@@ -64,7 +64,7 @@ def test_report_sections_and_rows(result, fx64):
         assert h in md
     assert 'fnv1a_lower: LoadLibraryA' in md
     assert 'blob3_pe_64.pe_ (derived: blob3+0x40)' in md
-    assert '| url | http://fixture.example/c2 | teniodl_db/blob3_pe_64.pe_ .rdata+0x0 (RVA 0x2000, xor 0x5a) | xor |' in md
+    assert '| url | http://fixture.example/c2 | unpacked payload | teniodl_db/blob3_pe_64.pe_ .rdata+0x0 (RVA 0x2000, xor 0x5a) | xor |' in md
     assert 'ChaCha-variant 12 rounds rot 16/11/8/5' in md
 
 
@@ -104,3 +104,35 @@ def test_encrypted_data_is_not_taken_for_code():
     hits = sum(rainmeter_bin.is_candidate(rnd.randbytes(0x1001)) for _ in range(3000))
     assert hits <= 3
     for code in ('5548 8bec', '4053 4883ec20', '4883ec28', '558b ec83'): assert rainmeter_bin.is_candidate(bytes.fromhex(code.replace(' ', '')) + bytes(0x1001))
+
+
+@pytest.mark.parametrize('sig, kind', [
+    (None, 'data file'), ('unsigned', 'unsigned file'), ('valid', 'signed file, hash matches'),
+    ('hash-mismatch (tampered after signing)', 'signed file, changed after signing'),
+    ('signature present, digest not parsed', 'signed file, hash not checked')])
+def test_file_kind(sig, kind):
+    assert report.file_kind(dict(signature=dict(status=sig)) if sig else {}) == kind and kind in report.FOUND_IN
+
+
+def test_found_in_says_where_a_value_was_read():
+    ioc = lambda v, off: dict(kind='domain', value=v, offset=off, how='plain')
+    host = dict(file='h.exe', name='h.exe', sha256='aa',
+                iocs=[ioc('vendor.example', 0x100), ioc('both.example', 0x120)])
+    host['iocs'].append(dict(host['iocs'][0], value='xor.example', section='.data', offset=0x950, rva=0x3950, key=0x5a, how='xor'))
+    inner = dict(file='p.bin', sha256='bb', iocs=[ioc('both.example', 0x10)])
+    res = dict(case='c', out_dir='o', files=[dict(file='h.exe', type='exe', sha256='aa', md5='1', flags=[], signature=dict(status='valid'))],
+               pe_analysis=[host], families=[], derived=[dict(path='o/p.bin', origin='x', sha256='bb', md5='2', analysis=inner)])
+    got = {(r['value'], r['found_in']) for r in report.config_rows(res)}
+    signed = 'signed file, hash matches'
+    assert got == {('vendor.example', signed), ('both.example', signed), ('xor.example', signed),
+                   ('both.example', 'unpacked payload')}
+    assert {r['found_in'] for r in report.ioc_rows(res) if r['indicator_type'] == 'sha256'} == {signed, 'unpacked payload'}
+    s = report.summary(res)
+    assert 'both.example   [unpacked payload: p.bin' in s and s.count('both.example') == 1        # strongest source is shown
+    assert s.index('both.example') < s.index('vendor.example')
+
+
+def test_every_csv_row_says_found_in(result):
+    assert report.IOC_COLS[-1] == 'found_in' and all(r['found_in'] in report.FOUND_IN for r in result['csv'])
+    url = [r for r in result['csv'] if r['indicator_value'] == 'http://fixture.example/c2']
+    assert 'unpacked payload' in {r['found_in'] for r in url}
