@@ -5,6 +5,7 @@ Dictionary of export names lives in data/api_names.txt (one per line); add
 module names (kernel32.dll ...) there too, since many loaders hash both.
 """
 import re, os
+from typing import Iterable
 from .disasm import text_instructions
 
 M32 = 0xffffffff
@@ -36,29 +37,53 @@ def crc32(name, seed=0):
 
 ALGOS = dict(fnv1a_lower=fnv1a_lower, fnv1a=fnv1a, ror13=ror13, ror13_utf16=ror13_utf16, djb2=djb2, crc32=crc32)
 
-def load_names(extra=None):
-    p = os.path.join(os.path.dirname(__file__), '..', 'data', 'api_names.txt')
-    names = set()
+DEFAULT_NAMES_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'api_names.txt')
+
+def load_names(extra: Iterable[str] | None = None, path: str | None = None) -> set[str]:
+    """Export-name dictionary: data/api_names.txt (or `path`) plus `extra`; Nt* names get Zw twins.
+    Comment lines (#...) and blanks are skipped."""
+    p = path or DEFAULT_NAMES_PATH
+    names: set[str] = set()
     if os.path.exists(p):
         names |= {l.strip() for l in open(p) if l.strip() and not l.startswith('#')}
     if extra: names |= set(extra)
     names |= {n.replace('Nt', 'Zw', 1) for n in names if n.startswith('Nt')}   # Zw twins
     return names
 
-def resolve(target, names, algo='fnv1a_lower', seed=None, combine_dll=None):
-    """Return names whose hash equals target. combine_dll: list of dll names whose
-    hash is *added* to the function hash (Metasploit-style)."""
+# --- resolution --------------------------------------------------------------------------
+# One table per (algo, seed, combine_dll, names): hashing the whole dictionary once makes each
+# resolve() a dict lookup instead of len(names) hash computations per call site.
+_TABLES: dict[tuple, dict[int, list[str]]] = {}
+
+def build_table(names: Iterable[str], algo: str = 'fnv1a_lower', seed: int | None = None,
+                combine_dll: Iterable[str] | None = None) -> dict[int, list[str]]:
+    """Hash every name once -> {hash: [names]} (sorted lists, so output is deterministic).
+    combine_dll: dll names whose hash is *added* to the function hash (Metasploit-style);
+    entries are then 'dll!name'. Cached per (algo, seed, tuple(combine_dll), frozenset(names))."""
+    key = (algo, seed, tuple(combine_dll) if combine_dll else None, frozenset(names))
+    t = _TABLES.get(key)
+    if t is not None: return t
     f = ALGOS[algo]
-    out = []
-    for n in names:
-        if combine_dll:
-            for d in combine_dll:
-                h = (f(d) + f(n)) & M32
-                if h == target: out.append(f"{d}!{n}")
+    t = {}
+    for n in sorted(key[3]):
+        if key[2]:
+            for d in key[2]:
+                t.setdefault((f(d) + f(n)) & M32, []).append(f"{d}!{n}")
         else:
-            h = f(n, seed) if seed is not None else f(n)
-            if h == target: out.append(n)
-    return out
+            t.setdefault(f(n, seed) if seed is not None else f(n), []).append(n)
+    _TABLES[key] = t
+    return t
+
+def clear_cache() -> None:
+    """Drop every cached hash table (e.g. after ALGOS is monkeypatched)."""
+    _TABLES.clear()
+
+def resolve(target: int, names: Iterable[str], algo: str = 'fnv1a_lower', seed: int | None = None,
+            combine_dll: Iterable[str] | None = None) -> list[str]:
+    """Names whose hash equals target (a 32-bit immediate from the sample); [] if none.
+    combine_dll: list of dll names whose hash is *added* to the function hash (Metasploit-style),
+    results are then 'dll!name'. Uses build_table()'s cache."""
+    return list(build_table(names, algo, seed, combine_dll).get(target, []))
 
 SEED_RE = re.compile(r'^(r\d+d|e[a-d]x|e[sd]i|ebp), (0x[0-9a-f]{5,8})$')
 def scan_seed_cmp_pairs(pe, window=0x200):

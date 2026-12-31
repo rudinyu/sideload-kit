@@ -9,7 +9,7 @@ import sys, os, struct, argparse, re
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from slk.pe_load import PEImage
 from slk.emu import Emu, BUILTIN
-from slk.apihash import ror13, load_names, scan_imm_calls
+from slk.apihash import ror13, load_names, scan_imm_calls, resolve
 from slk.disasm import engine, text_instructions, rip_target
 from slk.carve import entropy
 from unicorn.x86_const import *
@@ -54,7 +54,7 @@ def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_o
     dlls = ['kernel32.dll', 'ntdll.dll', 'kernelbase.dll']
     def resolve_hook(em):
         hv = em.reg(UC_X86_REG_ECX)
-        hit = [f"{dl}!{n}" for dl in dlls for n in names if (ror13(dl) + ror13(n)) & 0xffffffff == hv]
+        hit = resolve(hv, names, 'ror13', None, dlls)      # cached table: dll-hash + name-hash (Metasploit style)
         if not hit: print('unknown ror13 hash %x -> stop' % hv); em.mu.emu_stop(); return
         name = hit[0]; short = name.split('!')[1]
         va = em.fake_ptr(name); em.handlers[va] = BUILTIN.get(short, lambda x: x.ret(0)); em.names[va] = name
