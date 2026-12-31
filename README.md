@@ -61,6 +61,18 @@ slk skill                              # print the guide
 An installed copy does not update itself: after `uv tool upgrade`, run `slk skill --install --force`. Without
 `--force`, a copy that differs (older, or edited by you) is kept.
 
+### Or a model on your own computer
+`slk explain out/case1/ [--model NAME] [--lang zh-TW]` asks a local [Ollama](https://ollama.com) model to put a finished
+analysis in plain words and writes `out/case1/ai_explanation.md`. It is optional; no other command uses a model.
+* **Stays local**: it connects only to `127.0.0.1`, `::1` or `localhost`, ignores proxy settings, follows no redirects, and
+  refuses Ollama's cloud models. Whatever listens on that port gets the report, so do not forward it to another machine.
+* **The model decides nothing**: the indicator table and the open points on the page are written by `slk`. Values in the model's text that are not in
+  `report.md` are marked. Wrong reasoning about real values is not detected.
+* **What to expect**: a 9B model (Qwen3.5, 8-bit) took 10 to 20 seconds per case on an Apple silicon Mac. It named
+  the payload and the C2 in most runs of the two cases above, but sometimes skipped or misattributed a step, and it mixed up
+  unrelated disk images in one report.
+* **Never cut silently**: a report too large for the model's context is refused.
+
 ## Layout
 ```
 slk/skill.py              prints or installs slk/skills/sideload-analysis/SKILL.md, the guide for AI agents
@@ -82,6 +94,7 @@ slk/container.py      M7  guess an unknown container's structure (XOR'd length t
 slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extract files without mounting
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
+slk/explain.py        M8  optional: a local model explains a finished report; the only module that opens a connection
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
 slk/ports.py          M4  C2 port: constant stored beside a stack-string host, only if its users reach htons/connect
 slk/rea.py            M9  optional: Ghidra pseudocode via REA, only inside an offline throw-away VM

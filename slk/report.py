@@ -10,6 +10,7 @@ import csv, os
 from . import container, rea, yara_gen
 
 IOC_COLS = ['indicator_type', 'indicator_value', 'package', 'source', 'handling', 'note', 'found_in']
+AI_NAME = 'ai_explanation.md'      # written by slk/explain.py from report.md + iocs.csv
 
 # found_in: what kind of file a value was read from, strongest lead first. A fact, not a verdict: signed
 # hosts get abused, and tampered files mix the vendor's strings with the attacker's.
@@ -217,6 +218,8 @@ def write_report(res: dict, out_dir: str) -> tuple[str, str]:
     """Write report.md, iocs.csv and rules.yar (YARA draft, see slk/yara_gen.py) into out_dir;
     returns the (report.md, iocs.csv) paths."""
     os.makedirs(out_dir, exist_ok=True)
+    old = os.path.join(out_dir, AI_NAME)                 # explains the previous report, not this one
+    if os.path.isfile(old): os.remove(old)
     md, cs = os.path.join(out_dir, 'report.md'), os.path.join(out_dir, 'iocs.csv')
     open(md, 'w', encoding='utf-8').write(report_md(res)); ioc_csv(ioc_rows(res), cs)
     yara_gen.write_rules(res, out_dir)

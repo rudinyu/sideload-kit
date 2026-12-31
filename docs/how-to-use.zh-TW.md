@@ -116,6 +116,19 @@ slk skill --install ~/.claude/skills
 如果 AI 沒有使用這份指引，就跟它說：「執行 `slk skill` 並照著做」。AI 可能出錯，封鎖任何位址之前，
 請先和 `iocs.csv` 核對。另外，AI 讀到的內容會傳給它的服務商。
 
+**案件資料不想離開這台電腦時：** 安裝並啟動 [Ollama](https://ollama.com) 後，可以請本機的小模型把分析結果寫成白話說明：
+
+```bash
+ollama pull qwen3.5:9b
+slk explain out/teniodl --model qwen3.5:9b
+slk explain out/teniodl --model qwen3.5:9b --lang zh-TW
+```
+
+結果是同一個資料夾裡的 `ai_explanation.md`。位址表和「還不能確定的事」由 `slk` 產生，只有「AI 說明」底下的文字是模型寫的。
+文字裡如果有報告中沒有的位址、雜湊值或檔名，會標上 `[報告裡沒有]`，但 `slk` 無法檢查推論對不對，而小模型確實會寫錯細節。
+請一次只說明一個案件：一份報告有好幾個映像檔時，模型會把它們混在一起。
+報告只會傳給這台電腦上的伺服器，Ollama 的雲端模型會被拒絕。
+
 ## 5. 深入分析（選用）
 
 反編譯可以把函式轉成看得懂的虛擬碼。它在離線的虛擬機裡執行，需要 Apple 晶片的 Mac。
@@ -165,4 +178,5 @@ uv tool uninstall sideload-kit
 | `is not a PE file` | 這個指令只接受 EXE 或 DLL。映像檔和資料檔請用 `slk analyze` |
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |
 | `exists and differs; use --force` | 已裝了較舊或改過的指引，加上 `--force` 可以覆蓋 |
+| `no model server at ...` | 啟動 Ollama 再執行一次 `slk explain`。`slk` 的其他功能不需要它 |
 | `no Ghidra at ...` | 安裝 Ghidra，或把 `GHIDRA_INSTALL_DIR` 設成它的資料夾 |

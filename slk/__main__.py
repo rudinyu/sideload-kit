@@ -1,6 +1,7 @@
 """CLI:  slk <cmd> ...   (from a checkout: python3 -I slk-cli.py <cmd> ...)
 
   analyze PATH [PATH..]      START HERE: files, a folder or a disk image -> all steps below, summary + report
+  explain OUT_DIR            optional: a model on this computer (Ollama) explains a finished analysis in plain words
   triage DIR|FILE            classify files (host / side-load DLL / container), signatures, flags
   sig FILE                   Authenticode check only
   apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against slk/data/api_names.txt
@@ -49,6 +50,9 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('analyze'); s.add_argument('paths', nargs='+', metavar='PATH'); s.add_argument('-o', '--out', help='output folder (default out/<name>)')
     s.add_argument('--fast', action='store_true', help='skip the slow steps: emulated stack strings and decompilation')
+    s = sub.add_parser('explain'); s.add_argument('case_out', metavar='OUT_DIR', help='output folder of slk analyze'); s.add_argument('--model', help='default: the only model installed')
+    s.add_argument('--lang', choices=['en', 'zh-TW'], default='en'); s.add_argument('--url', help='Ollama address on this computer (default http://127.0.0.1:11434)')
+    s.add_argument('--ctx', type=int, default=32768, metavar='N', help='largest context to ask for, in tokens (default 32768)'); s.add_argument('--timeout', type=float, default=600, metavar='SECONDS')
     s = sub.add_parser('triage'); s.add_argument('path'); s.add_argument('--json', action='store_true')
     s = sub.add_parser('sig'); s.add_argument('file')
     s = sub.add_parser('apihash'); s.add_argument('file'); s.add_argument('--algo', default='fnv1a_lower'); s.add_argument('--names', help='extra names file'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
@@ -71,6 +75,12 @@ def main():
         except pefile.PEFormatError as ex:
             raise SystemExit(f'{a.cmd}: {a.file} is not a PE file ({str(ex).strip(chr(39))}). For disk images and containers use `slk analyze`.')
     if a.cmd == 'analyze': analyze(a.paths, a.out, a.fast)
+    elif a.cmd == 'explain':
+        from . import explain                      # only here: nothing else in slk opens a connection
+        try: path, page, bad = explain.explain(a.case_out, a.model, a.lang, a.url or explain.URL, a.ctx, a.timeout, lambda m: print(m, file=sys.stderr, flush=True))
+        except explain.ExplainError as ex: raise SystemExit(f'explain: {ex}')
+        print(page + f'\nWritten to {path}')
+        if bad: print(f'explain: {len(bad)} values in the AI text are not in the report; they are marked', file=sys.stderr)
     elif a.cmd == 'triage':
         recs = triage.triage_dir(a.path) if os.path.isdir(a.path) else [triage.triage_file(a.path)]
         print(json.dumps(recs, indent=2, ensure_ascii=False) if a.json else report.triage_md(recs))

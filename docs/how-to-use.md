@@ -118,6 +118,21 @@ GitHub Copilot. The second is for Claude Code. Then open a new chat and ask:
 If the agent does not pick up the guide, tell it: "run `slk skill` and follow it". AI can make mistakes, so compare
 the addresses in its answer with `iocs.csv` before you block anything. What the agent reads is sent to its provider.
 
+**Keep the case on this computer.** With [Ollama](https://ollama.com) installed and running, a small local model can
+explain a finished analysis in plain words:
+
+```bash
+ollama pull qwen3.5:9b
+slk explain out/teniodl --model qwen3.5:9b
+slk explain out/teniodl --model qwen3.5:9b --lang zh-TW
+```
+
+The result is `ai_explanation.md` in the same folder. The table of addresses and the list of open points are written by `slk`; only
+the text under "AI explanation" is the model's. Addresses, hashes and file names in that text that are not in the report are marked
+`[not in the report]`, but `slk` cannot check whether the reasoning is right, and small models do get
+details wrong. Explain one case at a time: with several disk images in one report, the model mixes them up. The report is sent only to a server on this
+computer, and Ollama's cloud models are refused.
+
 ## 5. Look deeper (optional)
 
 Decompiling turns a function into readable pseudocode. It runs in an offline virtual machine and needs a Mac with
@@ -167,4 +182,5 @@ uv tool uninstall sideload-kit
 | `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
 | `several inputs are named ...` | Two files share a name. Analyze them separately |
 | `exists and differs; use --force` | An older or edited guide is installed. Add `--force` to replace it |
+| `no model server at ...` | Start Ollama, then run `slk explain` again. Everything else in `slk` works without it |
 | `no Ghidra at ...` | Install Ghidra, or set `GHIDRA_INSTALL_DIR` to its folder |

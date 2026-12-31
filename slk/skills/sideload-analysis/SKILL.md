@@ -124,5 +124,7 @@ Answer in the user's language, conclusion first. Scale the length to the questio
 4. **Not confirmed**: skipped or failed steps, guesses, anything you inferred rather than read.
 5. **Next steps** that fit, such as blocking, hunting by hash or service name, or isolating a machine that ran it.
 
+`ai_explanation.md`, if present, was written by a small local model (`slk explain`). Do not use it as evidence.
+
 Name a malware family only if the evidence supports it, and say what that evidence is. `rules.yar` is a draft:
 it must be tested against clean files before use.

@@ -8,7 +8,7 @@ from fixtures.pe_writer import build_x64_fixture   # noqa: E402
 slk = shutil.which('slk', path=os.path.dirname(sys.executable) + os.pathsep + os.path.join(os.path.dirname(sys.executable), 'Scripts'))
 assert slk, 'slk is not installed next to this Python'
 d = tempfile.mkdtemp()
-for n in ('json.py', 'pefile.py', 'subprocess.py', 'argparse.py'): open(os.path.join(d, n), 'w', encoding='utf-8').write('raise SystemExit("PLANTED")')
+for n in ('json.py', 'pefile.py', 'subprocess.py', 'argparse.py', 'urllib.py', 'socket.py'): open(os.path.join(d, n), 'w', encoding='utf-8').write('raise SystemExit("PLANTED")')
 if os.name == 'nt':                 # a planted program that would be visible if it ran
     shutil.copy(os.path.join(os.environ['SystemRoot'], 'System32', 'whoami.exe'), os.path.join(d, 'openssl.exe'))
 case = os.path.join(d, '案例'); os.mkdir(case)
@@ -28,6 +28,7 @@ out = run('analyze', '案例')
 assert 'http://fixture.example/c2' in out and '可疑.dll' in out
 if sys.platform != 'darwin': assert 'needs a Mac' in out
 assert os.path.isfile(os.path.join(d, 'out', '案例', 'report.md'))
+run('explain', os.path.join('out', '案例'), '--url', 'http://127.0.0.1:1', code=1)      # no model server there
 run('sig', os.path.join('案例', '可疑.dll'))
 run('sig', 'json.py', code=1)      # not a PE file: exit status must survive the restart
 print('OK')
