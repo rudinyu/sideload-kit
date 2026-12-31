@@ -1,0 +1,111 @@
+"""Family module: Rainmeter.dll (rustdll.dll template, ordinal 8 = run) + Rainmeter.bin.
+
+Step 1  unpack:  emulate the BIN's ror13-hashed stub until it calls the inner DLL entry,
+                 dump the mapped image (MZ/PE signatures stripped; e_lfanew 0x110).
+Step 2  config:  locate the 0xA94 config blob (xref with 'cmp rdx,0xa94'), emulate only
+                 the decrypt routine with HeapAlloc/memcpy served in Python, parse fields.
+"""
+import sys, os, struct, argparse, re
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+from slk.pe_load import PEImage
+from slk.emu import Emu, BUILTIN
+from slk.apihash import ror13, load_names, scan_imm_calls
+from slk.disasm import engine, text_instructions, rip_target
+from slk.carve import entropy
+from unicorn.x86_const import *
+
+def find_resolver(d):
+    """ror13 resolver = the function that calls the hash routine (the one containing 'ror eax, 0xd').
+    Returns (resolver_off, hashfn_off)."""
+    md = engine(); ins = list(md.disasm(d[:0x1000], 0))
+    starts = [0] + [ins[k+1].address for k, i in enumerate(ins) if i.mnemonic == 'int3' and k + 1 < len(ins) and ins[k+1].mnemonic != 'int3']
+    def fstart(a): return max(s for s in starts if s <= a)
+    ror = next((i.address for i in ins if i.mnemonic == 'ror' and i.op_str == 'eax, 0xd'), None)
+    if ror is None: return None, None
+    hashfn = fstart(ror)
+    callers = [i.address for i in ins if i.mnemonic == 'call' and i.op_str == hex(hashfn)]
+    if not callers: return None, hashfn
+    return fstart(callers[0]), hashfn
+
+def unpack(bin_path, out_dir, entry_off=None):
+    d = open(bin_path, 'rb').read()
+    BIN = 0x10000000
+    e = Emu(); e.map_image(d, BIN)
+    names = load_names()
+    resolver, _ = find_resolver(d)
+    if resolver is None: raise SystemExit('resolver not found; pass offsets manually')
+    dlls = ['kernel32.dll', 'ntdll.dll', 'kernelbase.dll']
+    def resolve_hook(em):
+        hv = em.reg(UC_X86_REG_ECX)
+        hit = [f"{dl}!{n}" for dl in dlls for n in names if (ror13(dl) + ror13(n)) & 0xffffffff == hv]
+        if not hit: print('unknown ror13 hash %x -> stop' % hv); em.mu.emu_stop(); return
+        name = hit[0]; short = name.split('!')[1]
+        va = em.fake_ptr(name); em.handlers[va] = BUILTIN.get(short, lambda x: x.ret(0)); em.names[va] = name
+        em.ret(va)
+    e.on(BIN + resolver, 'resolver', resolve_hook)
+    # stop when the stub does 'call rax' with rax outside the BIN and inside an allocation (the inner DLL entry)
+    state = {}
+    def hook(mu, addr, size, ud):
+        if BIN <= addr < BIN + 0x100000:
+            b = e.rd(addr, 2)
+            if b == b'\xff\xd0':        # call rax
+                rax = mu.reg_read(UC_X86_REG_RAX)
+                if any(a <= rax < a + s for a, s in e.allocs):
+                    state['entry'] = rax; state['base'] = mu.reg_read(UC_X86_REG_RBX); mu.emu_stop()
+    e.mu.hook_add(1 << 2, hook)
+    # entry: first function (offset 0) takes a context pointer and calls main
+    e.run_function(BIN + (entry_off or 0), [e.TEB + 0x1000])
+    if 'entry' not in state: raise SystemExit('did not reach inner entry; calls=%s' % e.calls[-10:])
+    base = state['base']
+    # find the allocation holding base
+    alloc = next((a, s) for a, s in e.allocs if a <= base < a + s)
+    img = e.rd(base, alloc[0] + alloc[1] - base)
+    os.makedirs(out_dir, exist_ok=True)
+    p = os.path.join(out_dir, 'inner_mapped.bin'); open(p, 'wb').write(img)
+    print(f'inner DLL mapped at {base:#x}, entry {state["entry"]:#x}, {len(img)} bytes -> {p}')
+    print('imports resolved by stub:', len([n for n in e.names.values() if not n.startswith('hmod')]))
+    return p, base
+
+def decrypt_config(mapped_path, base, out_dir, cfg_len=0xa94):
+    pe = PEImage(mapped_path, mapped=True, base=base)
+    ins = text_instructions(pe)
+    # locate: 'cmp rdx, 0xa94' near a 'lea rax,[rip+X]' pointing into .data  => config blob
+    cfg_rva = None
+    for k, i in enumerate(ins):
+        if i.mnemonic == 'cmp' and i.op_str == f'rdx, {hex(cfg_len)}':
+            for j in ins[max(0, k-6):k]:
+                t = rip_target(j)
+                if t and j.mnemonic == 'lea': cfg_rva = t - pe.base
+            if cfg_rva: break
+    if cfg_rva is None: raise SystemExit('config blob xref not found')
+    # decrypt entry: first 'call' after the 01 02 03 04 check whose target is called with (rcx=buf, rdx=len) — take the 2nd call after the cmp
+    k0 = next(k for k, i in enumerate(ins) if i.mnemonic == 'cmp' and i.op_str == f'rdx, {hex(cfg_len)}')
+    calls = [i for i in ins[k0:k0+60] if i.mnemonic == 'call' and i.op_str.startswith('0x')]
+    dec_va = int(calls[1].op_str, 16)
+    print(f'config blob RVA {cfg_rva:#x} len {cfg_len:#x}; decrypt entry {dec_va:#x} (RVA {dec_va - pe.base:#x})')
+    e = Emu(avoid=(pe.base, len(pe.img))); e.map_image(pe.img, pe.base)
+    e.on_many(pe.iat_values())
+    buf = e.alloc(0x2000); e.wr(buf, pe.read(cfg_rva, cfg_len))
+    e.run_function(dec_va, [buf, cfg_len])
+    out = e.rd(buf, cfg_len)
+    print('imports hit:', sorted(set(e.calls)), 'entropy %.2f' % entropy(out))
+    p = os.path.join(out_dir, 'config_dec.bin'); open(p, 'wb').write(out)
+    return out
+
+def parse_config(d):
+    def cs(o, n=256): return d[o:o+n].split(b'\0')[0].decode(errors='replace')
+    def ws(o, n=256): return d[o:o+n*2].decode('utf-16le', errors='replace').split('\0')[0]
+    cfg = dict(c2=[], group=ws(0x430), version=ws(0x630), service_name=ws(0x670), display_name=ws(0x6D4),
+               description=ws(0x738), install_dir=ws(0x864), host_exe=ws(0x92C), dll=ws(0x990), payload=ws(0x9F4),
+               flags=[hex(x) for x in struct.unpack_from('<5I', d, 0xa80)])
+    for o in (0x000, 0x10C, 0x218, 0x324):
+        cfg['c2'].append(dict(host=cs(o), port=struct.unpack_from('<H', d, o+0x100)[0], proto=ws(o+0x102, 4)))
+    return cfg
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument('bin'); ap.add_argument('-o', '--out', default='out_rainmeter')
+    a = ap.parse_args()
+    p, base = unpack(a.bin, a.out)
+    cfg = decrypt_config(p, base, a.out)
+    import json; print(json.dumps(parse_config(cfg), ensure_ascii=False, indent=2))
+if __name__ == '__main__': main()

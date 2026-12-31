@@ -1,0 +1,55 @@
+"""Module 1: classify every file in a directory as host / side-load DLL / container."""
+import os, hashlib
+from .pe_load import PEImage
+from .carve import entropy
+from . import authenticode
+
+SYSTEM_DLLS = {'kernel32.dll','kernelbase.dll','ntdll.dll','user32.dll','advapi32.dll','gdi32.dll','shell32.dll','ole32.dll',
+ 'oleaut32.dll','comctl32.dll','shlwapi.dll','msvcrt.dll','version.dll','comdlg32.dll','gdiplus.dll','wininet.dll','ws2_32.dll',
+ 'dwmapi.dll','uxtheme.dll','iphlpapi.dll','psapi.dll','winmm.dll','urlmon.dll','crypt32.dll','bcrypt.dll','imm32.dll','rpcrt4.dll',
+ 'secur32.dll','setupapi.dll','winhttp.dll','wtsapi32.dll','netapi32.dll','userenv.dll','mpr.dll','wevtapi.dll','vssapi.dll',
+ 'fwpuclnt.dll','msimg32.dll','ucrtbase.dll','vcruntime140.dll','msvcp140.dll','api-ms-win','ext-ms-win','d3d','dxgi','opengl32.dll'}
+def is_system(d):
+    d = d.lower(); return d in SYSTEM_DLLS or d.startswith(('api-ms-win','ext-ms-win','vcruntime','msvcp','msvcr','d3d','dxgi'))
+
+def triage_file(path):
+    raw = open(path, 'rb').read()
+    rec = dict(file=os.path.basename(path), size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+               md5=hashlib.md5(raw).hexdigest(), entropy=round(entropy(raw), 3), flags=[])
+    if raw[:2] != b'MZ':
+        rec['type'] = 'data'
+        from .carve import looks_like_code_x64
+        if looks_like_code_x64(raw[:8]): rec['flags'].append('starts with x64 code (unpacker stub + packed payload)')
+        if rec['entropy'] > 7.9: rec['flags'].append('encrypted/compressed container (entropy>7.9)')
+        return rec
+    try: pe = PEImage(path)
+    except Exception as ex:
+        rec['type'] = 'pe-unparseable'; rec['flags'].append(str(ex)); return rec
+    rec['type'] = 'dll' if pe.pe.FILE_HEADER.Characteristics & 0x2000 else 'exe'
+    rec['arch'] = 'x64' if pe.is64 else 'x86'
+    rec['compile_time'] = pe.compile_time().isoformat()
+    rec['imphash'] = pe.imphash(); rec['sections'] = pe.sections(); rec['version'] = pe.version_info()
+    rec['signature'] = authenticode.check(pe)
+    imps = pe.imports(); rec['import_count'] = len(imps)
+    nonsys = sorted({i['dll'] for i in imps if not is_system(i['dll'])})
+    byord = [f"{i['dll']}!#{i['ordinal']}" for i in imps if i['name'] is None and not is_system(i['dll'])]
+    rec['non_system_imports'] = [f"{i['dll']}!{i['name'] or '#%d' % i['ordinal']}" for i in imps if not is_system(i['dll'])]
+    if rec['type'] == 'exe' and nonsys and len(imps) <= 8:
+        rec['flags'].append(f'trampoline host: {len(imps)} imports, hands off to {", ".join(nonsys)}')
+    if byord: rec['flags'].append('imports by ordinal from non-system DLL: ' + ', '.join(byord))
+    if rec['signature']['status'].startswith('hash-mismatch'): rec['flags'].append('SIGNED BUT TAMPERED')
+    ex = pe.exports()
+    if ex:
+        rec['exports'] = ex
+        mod = (ex['module'] or '').lower(); fn = rec['file'].lower()
+        if mod and mod != fn: rec['flags'].append(f"export module name '{ex['module']}' != file name")
+        names = [s['name'] for s in ex['symbols'] if s['name']]
+        if any(n in ('A1','A2','A3','MAX_FUNCS') for n in names): rec['flags'].append('filler export names (A1/A2/A3/MAX_FUNCS) — side-load template')
+        if names == sorted(names) and len(names) > 3: rec['flags'].append('exports alphabetically ordinal-assigned (no .def ordinals)')
+        if any(s['section'] not in ('.text', None) for s in ex['symbols']): rec['flags'].append('export RVA outside .text')
+    if rec['type'] == 'dll' and rec['signature']['status'] == 'unsigned' and rec.get('version'):
+        rec['flags'].append('unsigned DLL carrying version info')
+    return rec
+
+def triage_dir(d):
+    return [triage_file(os.path.join(d, f)) for f in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d, f))]

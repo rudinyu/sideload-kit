@@ -1,0 +1,60 @@
+"""CLI:  python3 -I -m slk <cmd> ...
+
+  triage DIR|FILE            classify files (host / side-load DLL / container), signatures, flags
+  sig FILE                   Authenticode check only
+  apihash FILE [--algo A]    scan mov/cmp seed pairs in .text and resolve against data/api_names.txt
+  strings FILE [--emu]       XOR brute force on .rdata/.data (+ emulated stack strings with --emu)
+  crypto FILE                constant / rotation fingerprint
+  xrefs FILE VA              rip-relative references to VA
+  carve FILE                 list embedded PEs + entropy map
+Family drivers live in families/ (teniodl_db.py, rainmeter_bin.py).
+"""
+import sys, json, argparse
+from .pe_load import PEImage
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm
+
+def main():
+    ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('triage'); s.add_argument('path'); s.add_argument('--json', action='store_true')
+    s = sub.add_parser('sig'); s.add_argument('file')
+    s = sub.add_parser('apihash'); s.add_argument('file'); s.add_argument('--algo', default='fnv1a_lower'); s.add_argument('--names', help='extra names file')
+    s = sub.add_parser('strings'); s.add_argument('file'); s.add_argument('--emu', action='store_true'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
+    s = sub.add_parser('crypto'); s.add_argument('file'); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
+    s = sub.add_parser('xrefs'); s.add_argument('file'); s.add_argument('va', type=lambda x: int(x, 0)); s.add_argument('--mapped', action='store_true'); s.add_argument('--base', type=lambda x: int(x, 0))
+    s = sub.add_parser('carve'); s.add_argument('file')
+    a = ap.parse_args()
+    def load(): return PEImage(a.file, mapped=getattr(a, 'mapped', False), base=getattr(a, 'base', None))
+    if a.cmd == 'triage':
+        import os
+        recs = triage.triage_dir(a.path) if os.path.isdir(a.path) else [triage.triage_file(a.path)]
+        print(json.dumps(recs, indent=2, ensure_ascii=False) if a.json else report.triage_md(recs))
+    elif a.cmd == 'sig':
+        print(json.dumps(authenticode.check(PEImage(a.file)), indent=2))
+    elif a.cmd == 'apihash':
+        pe = load(); names = apihash.load_names(open(a.names).read().split() if a.names else None)
+        pairs = apihash.scan_seed_cmp_pairs(pe)
+        for va, seed, tgt in pairs:
+            hit = apihash.resolve(tgt, names, a.algo, seed)
+            print('%x seed=%08x target=%08x -> %s' % (va, seed, tgt, hit or '?'))
+        print(len(pairs), 'sites')
+    elif a.cmd == 'strings':
+        pe = load()
+        for sec in ('.rdata', '.data'):
+            s = pe.section(sec)
+            if not s: continue
+            data = pe.read(s.VirtualAddress, s.Misc_VirtualSize)
+            for off, key, txt in strings_x.xor_bruteforce(data):
+                print('%s+0x%05x key=0x%02x %s' % (sec, off, key, txt.decode()))
+        if a.emu:
+            print('--- emulated stack strings')
+            for va, sstr in strings_x.emulated_stack_strings(pe): print('%x %s' % (va, sstr.decode(errors='replace')))
+    elif a.cmd == 'crypto':
+        print(json.dumps(crypto_id.fingerprint(load()), indent=2))
+    elif a.cmd == 'xrefs':
+        pe = load(); ins = disasm.text_instructions(pe)
+        for i in disasm.xrefs_to(ins, a.va): print(disasm.fmt(i))
+    elif a.cmd == 'carve':
+        d = open(a.file, 'rb').read()
+        print('entropy map:', carve.entropy_map(d)); print('embedded PEs at:', list(carve.find_pe(d)))
+if __name__ == '__main__': main()
