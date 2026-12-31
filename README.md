@@ -36,6 +36,7 @@ slk/crypto_id.py      M5  constants + rotate statistics → "ChaCha variant 16/1
 slk/emu.py            M6  Emu(mode='x64'|'x86'): run_function()/run_until(), built-in handlers
 slk/carve.py          M7  entropy, embedded-PE carving, plaintext scoring
 slk/container.py      M7  guess an unknown container's structure (XOR'd length table, stub, ISO)
+slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extract files without mounting
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
@@ -44,7 +45,8 @@ families/teniodl_db.py    zymophore.db container: header XOR 0xAA, 4 blobs, ChaC
 families/rainmeter_bin.py Rainmeter.bin: emulate ror13 stub → dump inner DLL → emulate config decrypt → parse
 data/api_names.txt        export-name dictionary for hash resolution (extend with tools/build_api_names.py)
 tools/build_api_names.py  harvest export names from a System32 copy into data/api_names.txt
-tests/                    pytest suite; tests/fixtures/pe_writer.py builds x64 + x86 DLLs from bytes
+tests/                    pytest suite; tests/fixtures/pe_writer.py builds x64 + x86 DLLs from bytes,
+                          tests/test_iso9660.py builds a tiny ISO 9660 image around them
 ```
 
 ## Workflow (what the modules give you, in order)
@@ -79,6 +81,13 @@ by the container's bytes) → strings on every input, carved and dumped PE, and 
   bytes (≤ 20 resolved sites, each commented with the API name and RVAs) and one `_crypto` rule from
   the rotation amounts and cipher constants. Prune before deploying; no YARA compiler is required.
 Family drivers expose `analyze(container_path, out_dir) -> dict` for this; their `main()` is a thin wrapper.
+
+A disk image in the case directory (`.img`/`.iso`, ISO 9660 `CD001` at 0x8001) is opened by
+`slk/iso9660.py` (no mount, no extra dependency): its files are extracted to `out/case1/iso_<image-stem>/iso/`
+and go through the same chain as inputs. Table 1 and `iocs.csv` show them as `name (<image>:<offset>)`
+where `<offset>` is the file offset of the file's data inside the image; table 3 keeps the image's own
+`structure guess` row with `extracted N files`. Driver output for a container found in an image lands under
+`iso_<image-stem>/<family>/`, so two images holding a `Rainmeter.bin` each do not overwrite one another.
 
 ### x86 samples
 `PEImage.is64` drives everything: `apihash`, `strings`, `crypto` and `triage` work on PE32 as they are,
@@ -118,6 +127,9 @@ unhandled API; give every finding an RVA so someone else can check it.
   each function is capped at 50k instructions / 2 s.
 * `find_resolver()` in the Rainmeter driver looks for the ror13 stub in the first 4 KB (`--window`);
   other stubs need `--resolver-off` / `--entry-off`.
-* `report` detects ISO 9660 images (`CD001`) but does not open them; extract the files first.
+* ISO 9660 images: `slk/iso9660.py` reads the PVD and a Joliet SVD (escape `%/@`, `%/C`, `%/E`) and
+  walks subdirectories, but ignores Rock Ridge names, El Torito boot entries and multi-extent files
+  (only the first extent is used), and does not open UDF-only or hybrid-MBR images. Nested images
+  (an ISO inside an ISO) are extracted but not opened again.
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
