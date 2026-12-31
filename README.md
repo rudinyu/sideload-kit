@@ -119,6 +119,10 @@ hash table per (algo, seed, dictionary) and caches it, so a bigger dictionary co
    for the handful of imports it touches (see `rainmeter_bin.decrypt_config`).
 5. Carve the result, repeat from step 1 on the next stage.
 
+An API registered without a handler (`on(va, name)`, or `on_many()` for a name that has no built-in)
+stops emulation when it is called. To stub one, pass an explicit handler such as `lambda e: e.ret(0)`.
+After every run check `e.stop_reason()`: anything but `None` means the output is incomplete.
+
 Rules of thumb that kept this safe: never run an entry point or DllMain; stop on any
 unhandled API; give every finding an RVA so someone else can check it.
 

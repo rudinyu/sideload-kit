@@ -55,9 +55,11 @@ def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_o
     def resolve_hook(em):
         hv = em.reg(UC_X86_REG_ECX)
         hit = resolve(hv, names, 'ror13', None, dlls)      # cached table: dll-hash + name-hash (Metasploit style)
-        if not hit: print('unknown ror13 hash %x -> stop' % hv); em.mu.emu_stop(); return
+        if not hit:
+            em.unhandled = 'ror13 hash %#x (not in the dictionary)' % hv
+            print('unknown', em.unhandled, '-> stop'); em.mu.emu_stop(); return
         name = hit[0]; short = name.split('!')[1]
-        va = em.fake_ptr(name); em.handlers[va] = BUILTIN.get(short, lambda x: x.ret(0)); em.names[va] = name
+        va = em.fake_ptr(name); em.on(va, name, BUILTIN.get(short))      # no built-in handler -> calling it stops
         em.ret(va)
     e.on(BIN + resolver, 'resolver', resolve_hook)
     # stop when the stub does 'call rax' with rax outside the BIN and inside an allocation (the inner DLL entry)
@@ -72,7 +74,7 @@ def unpack(bin_path: str, out_dir: str, entry_off: int | None = None, resolver_o
     e.mu.hook_add(1 << 2, hook)
     # entry: first function (offset 0) takes a context pointer and calls main
     e.run_function(BIN + (entry_off or 0), [e.TEB + 0x1000])
-    if 'entry' not in state: raise SystemExit('did not reach inner entry; calls=%s' % e.calls[-10:])
+    if 'entry' not in state: raise SystemExit('did not reach inner entry (%s); calls=%s' % (e.stop_reason() or 'stub returned', e.calls[-10:]))
     base = state['base']
     # find the allocation holding base
     alloc = next((a, s) for a, s in e.allocs if a <= base < a + s)
@@ -109,6 +111,7 @@ def decrypt_config(mapped_path: str, base: int, out_dir: str, cfg_len: int = 0xa
     e.on_many(pe.iat_values())
     buf = e.alloc(0x2000); e.wr(buf, pe.read(cfg_rva, cfg_len))
     e.run_function(dec_va, [buf, cfg_len])
+    if e.stop_reason(): raise SystemExit('config decrypt stopped early: %s' % e.stop_reason())
     out = e.rd(buf, cfg_len)
     print('imports hit:', sorted(set(e.calls)), 'entropy %.2f' % entropy(out))
     p = os.path.join(out_dir, 'config_dec.bin'); open(p, 'wb').write(out)

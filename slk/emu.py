@@ -175,17 +175,29 @@ class Emu:
             for i, a in enumerate(args[4:]): self.wr64(sp + 8 + (i + 4) * 8, a)
         else:
             for i, a in enumerate(args): self.wr32(sp + 4 + i * 4, a)
-        self.unhandled = None; self.fault = None
+        self.unhandled = None; self.fault = None; self.error = None
+
+    def stop_reason(self) -> str | None:
+        """Why the last run ended early, or None if no unhandled API, memory fault or CPU error was
+        seen. Callers must check this before trusting the emulated output."""
+        if self.unhandled: return 'unhandled API %s' % self.unhandled
+        if self.fault: return 'unmapped %#x at ip %#x' % self.fault
+        if self.error: return 'cpu error: %s' % self.error
+        return None
 
     # --- API handlers --------------------------------------------------------
     def on(self, va, name, fn=None, pop=None):
-        """Register handler. fn(emu) must end with emu.ret(x). Default: return 0.
+        """Register handler. fn(emu) must end with emu.ret(x). Without fn only the name is recorded and
+        calling the API STOPS emulation (self.unhandled = name); to stub an API pass an explicit
+        handler such as lambda e: e.ret(0).
         pop: x86 stdcall bytes to drop on return; defaults to 4*STDCALL_ARGS[short name] (0 if unknown)."""
-        self.handlers[va] = fn or (lambda e: e.ret(0)); self.names[va] = name
+        self.names[va] = name
+        if fn: self.handlers[va] = fn
+        else: self.handlers.pop(va, None)
         if not self.is64:
             self.pops[va] = pop if pop is not None else 4 * STDCALL_ARGS.get(name.split('!')[-1], 0)
     def on_many(self, mapping):
-        """mapping: {va: name}. Uses built-in handlers by name when available."""
+        """mapping: {va: name}. Uses built-in handlers by name; a name without one stops emulation when called."""
         for va, name in mapping.items():
             short = name.split('!')[-1]
             self.on(va, name, BUILTIN.get(short))
@@ -199,7 +211,7 @@ class Emu:
             self.handlers[addr](self)
         elif addr == self.stop_va:
             mu.emu_stop()
-        elif self.FAKE <= addr < self.FAKE + self.FAKE_SZ:
+        elif addr in self.names or self.FAKE <= addr < self.FAKE + self.FAKE_SZ:
             n = self.names.get(addr, 'fake@%x' % addr)
             self.unhandled = n; print("UNHANDLED API", n, "-> stop"); mu.emu_stop()
     def _unmapped(self, mu, access, addr, size, value, ud):
