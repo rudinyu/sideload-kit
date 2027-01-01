@@ -2,7 +2,7 @@
 
 [English](how-to-use.md) | 繁體中文
 
-`slk` 用來分析可疑的 Windows 檔案、資料夾或映像檔，回答三個問題：是不是 DLL 側載攻擊、裡面藏了什麼、會連到哪裡。
+`slk` 用來分析可疑的 Windows 檔案、郵件附件、資料夾或映像檔，回答三個問題：有多可疑、為什麼，裡面藏了什麼，會連到哪裡。
 它從頭到尾都不會執行樣本。
 
 ## 開始之前
@@ -46,9 +46,13 @@ slk --version
 
 ```bash
 slk analyze suspicious.img
+slk analyze mail-attachment.zip
 slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
+
+它會打開 ZIP、ISO 和 IMG，檢查裡面的檔案，也看得懂程式、腳本、捷徑、Office 文件和 PDF。7-Zip、RAR 等其他壓縮檔不會打開，
+請在分析用的電腦上自己解開，再分析整個資料夾。
 
 一個案例大約一分鐘。沒有指定 `-o` 時，結果會放在目前資料夾的 `out/<名稱>/`。
 `--fast` 比較快，但可能漏掉在程式碼裡組合出來的位址，所以不要只靠它下結論。
@@ -60,6 +64,11 @@ slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
 teniodl: 2 files, 1 PE files unpacked
 
+Suspicion: high
+  TenioDL_core.dll: finds 68 Windows functions by hash instead of by name (first at RVA 0x3d43e)
+  zymophore.db: encrypted container that slk unpacked (teniodl_db) (file offset 0x0)
+  teniodl_db/blob3_pe_4841.pe_: program taken out of an encrypted container (blob3+0x12e9)
+
 Flagged files
   TenioDL_core.dll: SIGNED BUT TAMPERED; export RVA outside .text
   zymophore.db: encrypted/compressed container (entropy>7.9)
@@ -70,18 +79,29 @@ Network
   domain       p2pupdate[.]gamedl[.]qq[.]com   [signed file, changed after signing: TenioDL_core.dll file offset 0x52250]
 ```
 
-- **Flagged files（可疑檔案）：** DLL 在簽章之後被改過，資料檔則是加密的。
+- **Suspicion（可疑程度）：** 每個檔案有多可疑，附上最主要的理由和位置。全部理由寫在 `report.md`。
+- **Flagged files（有標記的檔案）：** DLL 在簽章之後被改過，資料檔則是加密的。
 - **Network（網路位址）：** 方括號裡先寫位址來自哪一種檔案，再寫位置。第一個藏在解出來的惡意程式裡，是很強的線索。
   網域則在被竄改的騰訊 DLL 裡，看起來是原廠的更新伺服器，封鎖前要先查證。
 - **標示 `inferred` 的連接埠：** 這是推論出來的。`slk` 在程式碼裡找到存在位址旁邊的數字，並追到連線的地方。
   它是程式內建的預設值，這個案例在執行時可能會換成別的。
 - 如果出現 **Incomplete** 或 **Skipped**，後面會列出沒能檢查的部分。
 
+| 可疑程度 | 意思 |
+|---|---|
+| `high` | 高。有正常檔案不會做的事，或有好幾個明顯跡象。在證明無害之前，請當成惡意檔案 |
+| `medium` | 中。有一個明顯跡象，或幾個較弱的跡象。一般的安裝程式、Excel 增益集和 PDF 表單也會得到這個等級，被借來啟動惡意 DLL 的正版程式也是 |
+| `low` | 低。只有微弱的跡象，正常檔案也常見 |
+| `nothing found` | 沒有發現 `slk` 認得的跡象，**不代表安全** |
+| `not judged` | 無法判斷。有一部分讀不到，例如加殼、加密、.NET 程式或不支援的格式 |
+
 `found_in` 就是上面方括號裡的來源，也是 `iocs.csv` 的最後一欄，可以用來決定先查哪些：
 
 | `found_in` | 意思 |
 |---|---|
 | `decrypted config`, `unpacked payload` | 來自解密後的設定檔或惡意程式，是最強的線索 |
+| `hidden text in a script or document` | 原本用拆字、編碼或反轉藏起來的文字。檔案是 `high` 時，是很強的線索 |
+| `script or document` | 直接看得到的文字，常常只是無害的連結，要逐一查證 |
 | `unsigned file`, `data file` | 沒有簽章可以參考，要逐一查證 |
 | `signed file, changed after signing` | 簽章後被改過，原廠和攻擊者的內容混在一起，要逐一查證 |
 | `signed file, hash matches` | 多半是原廠自己的內容，沒查證前不要封鎖 |
@@ -257,6 +277,8 @@ uv tool uninstall sideload-kit
 | `UNREADABLE, NOT ANALYSED` | 檔案可能被防毒軟體擋住。請在隔離的虛擬機裡操作，只排除一個樣本資料夾。不要在工作用的電腦上關閉防護 |
 | `Skipped: decompilation (...)` | 沙箱還沒準備好，其他結果仍然有效。請看步驟 6 |
 | `is not a PE file` | 這個指令只接受 EXE 或 DLL。映像檔和資料檔請用 `slk analyze` |
+| `NOT OPENED: ...` | `slk` 讀不到這個部分，例如 RAR 或有密碼的檔案。請在分析用的電腦上解開，再分析整個資料夾 |
+| `PACKED: ...` | 程式被壓縮或保護過，`slk` 只看到一小部分。沒有發現不等於無害 |
 | `... has no detection files` | 這個資料夾是舊版產生的，請對樣本重新執行 `slk analyze` |
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |
 | `exists and differs; use --force` | 已裝了較舊或改過的指引，加上 `--force` 可以覆蓋 |

@@ -9,6 +9,7 @@ address, hash, port and file name in that text that is not in the report is mark
 """
 from __future__ import annotations
 import csv, json, os, re, secrets, urllib.error, urllib.parse, urllib.request
+from .filetype import ISO
 from .rea import clean
 from .report import AI_NAME, CONFIG, FOUND_IN, PAYLOAD, md_table
 
@@ -93,7 +94,8 @@ def files(report: str) -> list[dict]:
 
 def images(report: str) -> list[str]:
     """Disk images the files were extracted from ('name (<image>:<offset>)' in table 1)."""
-    return list(dict.fromkeys(m[1] for f in files(report) if (m := re.search(r' \((.+):0x[0-9a-f]+\)$', f['name']))))
+    fs = files(report); other = {re.sub(r' \(.+:0x[0-9a-f]+\)$', '', f['name']) for f in fs if f['type'] not in (ISO, 'data')}      # archives and documents; 'data': reports before 0.11
+    return list(dict.fromkeys(m[1] for f in fs if (m := re.search(r' \((.+):0x[0-9a-f]+\)$', f['name'])) and m[1] not in other))
 
 def _extra(report: str) -> str:
     n = len(images(report))

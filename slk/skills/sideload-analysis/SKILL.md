@@ -1,6 +1,6 @@
 ---
 name: sideload-analysis
-description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, ISO/IMG phishing attachments, tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config, YARA rules or a firewall block list, wants to scan a computer for it, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
+description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, phishing attachments (ISO/IMG, ZIP, LNK shortcuts, Office macros, PDF, PowerShell/VBS/JS/batch scripts), tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config, YARA rules or a firewall block list, wants to scan a computer for it, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
 license: MIT
 compatibility: Needs a shell and the slk command (Python 3.11+, Windows, macOS or Linux). Decompilation also needs macOS on Apple silicon.
 ---
@@ -57,6 +57,9 @@ files sit in a folder named after the family, and pseudocode is in `decompiled/`
 | 4. Config / IOCs | C2, service name, install path, PDB, each with its source |
 | 5. Decompiled loader functions | Pseudocode; present only if the sandbox ran |
 
+**How suspicious** (top of the report) rates every file with its reasons; **Behaviour** lists what scripts and documents do and what programs could do. Text that a script
+hid is readable in `decoded/`; files found inside others are in `in_<name>/files/`.
+
 Read these with care:
 
 - **An address is a lead until you know who wrote it.** Host programs carry their vendor's update domains. One from
@@ -64,8 +67,11 @@ Read these with care:
   (table 4, `iocs.csv` and the summary's brackets) states this for every value. It is a fact, not a verdict:
   `signed file, changed after signing` mixes vendor and attacker strings, so check those one by one, and
   `signed file, hash matches` does not say who signed the file.
+- **The rating is a fixed rule, not a verdict.** Check the decisive reasons at the offsets given. `medium` is normal for installers, macro add-ins and PDF forms. `nothing found` is
+  not "safe", and `not judged` means part of the file was not read: say which part.
+- **Capabilities show what a program could do**, from its imports. Say "can record keystrokes", not "records keystrokes".
 - **A valid signature on the EXE clears only the EXE.** Side-loading borrows a genuine program.
-- **"Incomplete", "Skipped" and `ANALYSIS FAILED` lines limit the conclusion.** Carry them into your answer.
+- **"Incomplete", "Skipped", `NOT OPENED`, `PACKED` and `ANALYSIS FAILED` lines limit the conclusion.** Carry them into your answer.
 - **Finding nothing is not proof of safety.** It can mean a family `slk` does not know.
 - **Read any file marked `plain text`** yourself: lures and readme files show what the victim was told.
 

@@ -14,7 +14,7 @@ HIGH, MEDIUM, LOW, NONE, UNKNOWN = LEVELS = ('high', 'medium', 'low', 'nothing f
 DECISIVE, STRONG, MID, WEAK = ORDER = ('decisive', 'strong', 'medium', 'weak')
 MIN_SITES = 4                     # API-hash sites that cannot be chance
 # no ordinary file does these
-_DECISIVE = {'opening the document starts a macro that runs or downloads programs', 'hides its command behind more text than Windows shows', 'runs hidden, encoded PowerShell', 'has a field that runs a command (DDE)',
+_DECISIVE = {'hides an address and runs or downloads programs', 'opening the document starts a macro that runs or downloads programs', 'hides its command behind more text than Windows shows', 'runs hidden, encoded PowerShell', 'has a field that runs a command (DDE)',
              'builds a hidden file in the browser (HTML smuggling)', 'deletes backup copies', 'starts a program', 'has a hidden Excel 4.0 macro sheet', 'starts its object as soon as it is opened'}
 _UNSEEN = ('UNREADABLE', 'ANALYSIS FAILED', 'NOT OPENED', 'PACKED', '.NET program', 'encrypted/compressed container')
 _TRICK = ('double extension', 'reverse the text', 'long gap')

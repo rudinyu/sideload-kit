@@ -6,9 +6,8 @@ from . import archive, filetype as ft, ole, script_x
 _AUTO = re.compile(r'^[ \t]*(?:(?:Private|Public|Static)\s+)*(?:Sub|Function)\s+(Auto_?(?:Open|Exec|Close|New|Exit)|Document_?(?:Open|Close|New|BeforeClose)|Workbook_(?:Open|Activate|BeforeClose|Deactivate)|\w+_(?:Painted|Painting|Layout|onLoad|BeforeNavigate2|GotFocus|MouseMove|MouseHover))\b', re.I | re.M)
 _DECLARE = re.compile(r'''^[^'\r\n]*\bDeclare\s+(?:PtrSafe\s+)?(?:Sub|Function)\s+\w+\s+Lib\s+"[^"]+"(?:\s+Alias\s+"(\w+)")?''', re.I | re.M)
 _API = re.compile(r'URLDownloadToFile|ShellExecute|CreateProcess|WinExec|VirtualAlloc|VirtualProtect|RtlMoveMemory|CreateThread|WriteProcessMemory|CallWindowProc|EnumSystemLocales', re.I)
-_ACTS = {'downloads something and runs it', 'downloads something', 'runs programs with a hidden window', 'runs other programs', 'loads a program straight into memory', 'writes into another process', 'runs hidden, encoded PowerShell', 'uses a Windows tool to run remote code'}
+_ACTS = script_x.ACTS | {'hides an address and runs or downloads programs'}
 _RUNS = re.compile(r'\.(?:exe|scr|com|pif|cpl|dll|lnk|jse?|vb[se]|wsf|hta|bat|cmd|ps1|msi|jar|url)$', re.I)
-_SCHEMA = re.compile(r'^https?://(?:schemas?\.|www\.w3\.org|purl\.org|ns\.adobe\.com|iptc\.org|www\.iec\.ch|relaxng\.org|java\.sun\.com/xml|docs\.oasis-open\.org)', re.I)
 _short = script_x._short
 
 def _new() -> dict: return dict(iocs=[], findings=[], children=[], text=None)
@@ -21,7 +20,7 @@ def links(raw: bytes) -> list[dict]:
     for pat, enc in ((_PRINT, 'latin-1'), (_WIDE, 'utf-16le')):
         for m in pat.finditer(raw):
             for k, v in iocs_in(m[0].decode(enc)) if b'/\0/' in m[0] or b'//' in m[0] else ():
-                if k == 'url' and not _SCHEMA.match(v): out.setdefault(v, dict(kind='url', value=v, offset=m.start(), how='plain'))
+                if k == 'url' and not script_x.SCHEMA.match(v): out.setdefault(v, dict(kind='url', value=v, offset=m.start(), how='plain'))
     return list(out.values())
 
 def _vba(res: dict, mods: list[dict], member: str = '') -> None:

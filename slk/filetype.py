@@ -19,7 +19,7 @@ _MAGIC = [(b'MZ', PE), (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', OLE), (b'L\0\0\0\x0
           (bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3'), 'OneNote document'), (b'#@~^', 'encoded script (VBE/JSE)'), (b'\x7fELF', 'Linux program (ELF)'),
           (b'\xcf\xfa\xed\xfe', 'macOS program (Mach-O)'), (b'\xca\xfe\xba\xbe', 'macOS program or Java class'), (b'\x89PNG\r\n', 'PNG image'), (b'\xff\xd8\xff', 'JPEG image'), (b'GIF8', 'GIF image')]
 _EXT = {'.ps1': PS, '.psm1': PS, '.psd1': PS, '.vbs': VBS, '.vba': VBS, '.bas': VBS, '.js': JS, '.mjs': JS, '.cjs': JS, '.bat': BAT, '.cmd': BAT, '.hta': HTA, '.htm': HTML, '.html': HTML, '.xhtml': HTML, '.svg': HTML,
-        '.wsf': WSF, '.sct': WSF, '.wsc': WSF, '.reg': REG, '.url': URLFILE, '.py': PY, '.pyw': PY, '.sh': SH, '.command': SH}
+        '.wsf': WSF, '.sct': WSF, '.wsc': WSF, '.reg': REG, '.url': URLFILE, '.py': PY, '.pyw': PY, '.sh': SH, '.command': SH, '.css': TEXT, '.json': TEXT, '.md': TEXT, '.map': TEXT}
 _LOOKS = [(re.compile(p, re.I | re.M), f) for p, f in (                          # only when the extension says nothing
     (r'\A\s*<hta:|<hta:application', HTA), (r'\A\s*(?:<\?xml[^>]*>\s*)?<(?:job|package|scriptlet|component)\b', WSF), (r'\A\s*(?:<!doctype html|<html|<svg|<script)', HTML),
     (r'\AWindows Registry Editor|\AREGEDIT4', REG), (r'\A\s*\[InternetShortcut\]', URLFILE), (r'\A#!.*python', PY), (r'\A#!.*sh\b', SH),

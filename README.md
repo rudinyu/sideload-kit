@@ -1,7 +1,8 @@
 # sideload-kit
 
-Static-analysis + minimal-emulation toolkit for **DLL side-loading chains**
-(signed host EXE → trojanized/fake DLL → encrypted payload container).
+Static-analysis + minimal-emulation toolkit for Windows malware samples. Strongest on **DLL side-loading chains**
+(signed host EXE → trojanized/fake DLL → encrypted payload container); it also reads the files that deliver them:
+scripts, shortcuts, ZIP archives, Office documents, PDFs.
 Nothing is ever executed natively: samples are parsed with `pefile`, disassembled
 with `capstone`, and only the *decryption / unpacking* routines are run inside
 `unicorn` with every API served by Python. An unhandled API stops emulation.
@@ -36,14 +37,33 @@ python3 -I -m pytest
 ## Quick start
 ```
 slk analyze suspicious.img                     # a file, several files, a folder, or an ISO / IMG image
+slk analyze mail-attachment.zip                # opened too, with everything inside it
 slk analyze samples/case1/ -o out/case1/       # default output: out/<name>/
 slk analyze samples/case1/ --fast              # skip emulated stack strings and decompilation
 ```
-It runs every step below, prints the findings worth reading first (flagged files, network indicators, names
+It runs every step below, prints the findings worth reading first (how suspicious each file is, flagged files, network indicators, names
 left by the author, anything that failed) and writes `report.md`, `iocs.csv`, `rules.yar` and [`detect/`](#scan-and-block). Expect about a
 minute per case. Decompilation needs `slk build-sandbox` once; without it that step is skipped and the
 summary says so. An address in the summary is a lead, not a verdict: legitimate host files carry their
 vendor's domains too, so check the source given next to it.
+
+## What it reads
+| Files | What slk does |
+|---|---|
+| PowerShell, VBScript, JavaScript, batch, HTA, HTML, WSF, `.reg`, `.url` | Undoes joined strings, character codes, base64, gzip, reversed text; finds addresses, behaviour, programs carried as text. Evaluates nothing |
+| Shortcuts (`.lnk`) | Target, arguments, icon, maker's computer name, data attached behind the shortcut |
+| ZIP, ISO / IMG | Takes the files out, 4 levels deep, and analyses each. Tries the usual sample passwords (`infected`, ...) |
+| Word, Excel, PowerPoint (old and new), RTF | Macro source, what starts by itself, templates and objects loaded from elsewhere, DDE, Excel 4.0 sheets, embedded files |
+| PDF | Links, scripts, actions that start by themselves, attached files |
+| EXE, DLL | Signature, API hashing, what the imports make possible (injection, keystrokes, ...), packer, .NET, and the steps below |
+
+7-Zip, RAR, CAB, MSI, OneNote, CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**; packed programs are not unpacked and .NET code
+is not read. The report says so for each file.
+
+**How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and
+stands at the top of `slk/suspicion.py`. `nothing found` is not "safe". Measured on files shipped with ordinary software: of 4,366 scripts
+and documents and 1,948 Windows programs, none was rated high; 125 were medium, mostly Excel add-ins with macros and PDF forms with scripts. The script and document
+readers were tested on self-made files only, because no real malicious ones were at hand: how many they miss is unknown.
 
 ## Scan and block
 `OUT/detect/` holds what scanners and firewalls can load: `scan.yar` (YARA and ClamAV), `clamav.hsb`, `sha256.txt`, `block-ip.txt`,
@@ -53,7 +73,7 @@ slk scan out/case1 /path/to/check              # needs no scanner; reads only. E
 slk feed out/case1 out/case2 -o feed           # one folder for several cases; --allow FILE leaves entries out
 ```
 * **Holds back by default**: a value is listed only if its origin ties it to the attacker (decrypted config, string built on the stack
-  of a payload or unsigned file, XOR-hidden URL). Genuine signed files, vendor domains, public services, private addresses and plain text go to
+  of a payload or unsigned file, XOR-hidden URL, or a hidden or downloaded URL in a script or document rated high). Genuine signed files, vendor domains, public services, private addresses and plain text go to
   `held-back.csv` with the reason. A C2 address stored as plain text is therefore held back too: read that file.
 * **Values are untrusted**: each one must parse as a domain, IPv4 address or URL before it is written, so a sample cannot add lines or rules.
 * **Rules cover variants**: API-hash loops, export name template, unpacking stub, and two or more of PDB path, C2 code (addresses masked) and config
@@ -100,17 +120,26 @@ slk-cli.py                the same CLI from a checkout (python3 -I slk-cli.py <c
 slk/pe_load.py        M0  PEImage: files AND memory-dumped images (mapped=True, base=)
 slk/disasm.py         M0  capstone helpers: xrefs_to(), split_functions(), rip_target()
 slk/triage.py         M1  classify host / side-load DLL / container, flags
+slk/filetype.py       M1  what a file really is, from its bytes; names that mislead
 slk/authenticode.py   M2  Authenticode hash recompute vs. declared digest (valid / tampered / unsigned)
 slk/der.py            M2  minimal DER walker: pulls digest + algorithm out of SpcIndirectDataContent
 slk/apihash.py        M3  pluggable hash algos (fnv1a_lower, ror13, djb2, crc32...), seed/cmp scanner,
                           cached resolve() (one hash table per algo+seed+dictionary)
+slk/capability.py     M3  what a program can do, from functions that only mean something together; packer, .NET
 slk/strings_x.py      M4  single-byte XOR brute force; per-function Unicorn stack-string recovery
+slk/script_x.py       M4  addresses and behaviour in script source; undoes text tricks, evaluates nothing
 slk/crypto_id.py      M5  constants + rotate statistics → "ChaCha variant 16/11/8/5" style hints
 slk/emu.py            M6  Emu(mode='x64'|'x86'): run_function()/run_until(), built-in handlers
 slk/carve.py          M7  entropy, embedded-PE carving, plaintext scoring
 slk/container.py      M7  guess an unknown container's structure (XOR'd length table, stub, ISO)
 slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extract files without mounting
+slk/archive.py        M7  ZIP, with limits on size, number and depth
+slk/lnk.py            M7  shortcuts: target, arguments, attached data
+slk/ole.py            M7  OLE compound files and the VBA source in them
+slk/office.py         M7  Office and RTF documents
+slk/pdf.py            M7  PDF objects: links, scripts, actions, attachments
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
+slk/suspicion.py      M8  how suspicious each file is, and why
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/explain.py        M8  optional: a local model explains a finished report; the only module that opens a connection
 slk/detect.py         M8  detect/: scan rules, hashes, block lists; decides what is safe to list
@@ -150,11 +179,11 @@ slk yara   samples/case1/ -o out/case1/          # only rules.yar
 ```
 `report` runs triage → sig → apihash → crypto → the matching family driver (`families.match` decides
 by the container's bytes) → strings on every input, carved and dumped PE, and writes to `out/case1/`:
-* `report.md` — 1. files (hashes, signature + digest algo, flags), 2. loader API sequence
+* `report.md` — how suspicious each file is, with reasons; 1. files (hashes, signature + digest algo, flags), 2. loader API sequence
   (VA / RVA / seed / target / resolved name per site, with the crypto hints), 3. decryption stages
   (per driver: input offset, cipher, key source, output; unknown containers get `structure guess`
   rows from `slk/container.py`), 4. config / IOCs (C2, service names, paths, pdb, mutex, CLSID,
-  each with section+offset, file offset or RVA).
+  each with section+offset, file offset or RVA); behaviour of scripts, documents and programs.
 * `iocs.csv` — `indicator_type, indicator_value, package, source, handling, note, found_in`. `found_in` is the kind of
   file the value was read from (`FOUND_IN` in `slk/report.py`), also in table 4 and the summary. `signed file, hash matches`
   means unchanged since signing: the certificate chain and the signer are not verified. Strings
@@ -236,8 +265,9 @@ unhandled API; give every finding an RVA so someone else can check it.
   other stubs need `--resolver-off` / `--entry-off`.
 * ISO 9660 images: `slk/iso9660.py` reads the PVD and a Joliet SVD (escape `%/@`, `%/C`, `%/E`) and
   walks subdirectories, but ignores Rock Ridge names, El Torito boot entries and multi-extent files
-  (only the first extent is used), and does not open UDF-only or hybrid-MBR images. Nested images
-  (an ISO inside an ISO) are extracted but not opened again.
+  (only the first extent is used), and does not open UDF-only or hybrid-MBR images.
+* Scripts: a value computed by the script's own arithmetic or by its own decoding function stays hidden. Capabilities show what a program could do, not what it does.
+* Office: if the macro source was removed and only compiled code is left, the report says so but cannot show it. PDF: encrypted files are not decrypted.
 * `report --decompile` picks functions by resolved API-hash sites, so PEs without any are skipped; use
   `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
 * `detect/` has YARA rules only for the evidence named under [Scan and block](#scan-and-block). A sample without any gets no rule, and no hash if

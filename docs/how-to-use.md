@@ -2,8 +2,8 @@
 
 English | [繁體中文](how-to-use.zh-TW.md)
 
-`slk` answers three questions about a suspicious Windows file, folder or disk image: is it a DLL side-loading
-attack, what is hidden inside, and where does it connect? It never runs the sample.
+`slk` answers three questions about a suspicious Windows file, mail attachment, folder or disk image: how suspicious is it and
+why, what is hidden inside, and where does it connect? It never runs the sample.
 
 ## Before you start
 
@@ -47,9 +47,13 @@ Give it everything that arrived together: the EXE, the DLL and the data file, or
 
 ```bash
 slk analyze suspicious.img
+slk analyze mail-attachment.zip
 slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
+
+It opens ZIP, ISO and IMG files and looks inside them. It reads programs, scripts, shortcuts, Office documents and PDFs. Other archives, such as
+7-Zip and RAR, are not opened: unpack those yourself in the analysis machine and analyze the folder.
 
 A case takes about a minute. Results go to `out/<name>/` in the current folder unless you pass `-o`.
 `--fast` is quicker but can miss addresses that are assembled in code, so do not rely on it for a verdict.
@@ -61,6 +65,11 @@ This is the summary of a real case. The addresses are written with `[.]` here so
 ```
 teniodl: 2 files, 1 PE files unpacked
 
+Suspicion: high
+  TenioDL_core.dll: finds 68 Windows functions by hash instead of by name (first at RVA 0x3d43e)
+  zymophore.db: encrypted container that slk unpacked (teniodl_db) (file offset 0x0)
+  teniodl_db/blob3_pe_4841.pe_: program taken out of an encrypted container (blob3+0x12e9)
+
 Flagged files
   TenioDL_core.dll: SIGNED BUT TAMPERED; export RVA outside .text
   zymophore.db: encrypted/compressed container (entropy>7.9)
@@ -71,6 +80,7 @@ Network
   domain       p2pupdate[.]gamedl[.]qq[.]com   [signed file, changed after signing: TenioDL_core.dll file offset 0x52250]
 ```
 
+- **Suspicion:** how suspicious each file is, with the strongest reason and its place. `report.md` lists all reasons.
 - **Flagged files:** the DLL was changed after it was signed, and the data file is encrypted.
 - **Network:** the text in brackets says what kind of file each address was found in, then where. The first
   was hidden in the unpacked payload: a strong lead. The domain is in a tampered copy of a Tencent DLL and looks
@@ -79,11 +89,21 @@ Network
   the built-in default, and here the program can switch to another one while running.
 - **Incomplete** or **Skipped**, if shown, lists what could not be checked.
 
+| Level | Meaning |
+|---|---|
+| `high` | Something ordinary files do not do, or several strong signs. Treat it as malicious until shown otherwise |
+| `medium` | One strong sign or several weaker ones. Ordinary installers, Excel add-ins and PDF forms get this too, and so does a genuine program used to start a bad DLL |
+| `low` | A weak sign. Common in ordinary files |
+| `nothing found` | None of the signs `slk` knows. **It does not mean safe** |
+| `not judged` | Part of the file could not be read: packed, encrypted, a .NET program or an unsupported format |
+
 Use `found_in`, shown in the brackets above and as the last column of `iocs.csv`, to decide what to check first:
 
 | `found_in` | Meaning |
 |---|---|
 | `decrypted config`, `unpacked payload` | From the hidden malware itself. The strongest leads |
+| `hidden text in a script or document` | Was hidden by joining, encoding or reversing text. A strong lead if the file is rated `high` |
+| `script or document` | Readable text. Often a harmless link. Check each one |
 | `unsigned file`, `data file` | No signature to go by. Check each one |
 | `signed file, changed after signing` | A mix of the vendor's data and the attacker's. Check each one |
 | `signed file, hash matches` | Most likely the vendor's own. Do not block without checking |
@@ -260,6 +280,8 @@ uv tool uninstall sideload-kit
 | `UNREADABLE, NOT ANALYSED` | Antivirus probably blocked the file. Work in an isolated virtual machine and exclude one sample folder there. Do not turn protection off on a work computer |
 | `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 6 |
 | `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
+| `NOT OPENED: ...` | `slk` cannot read that part, for example a RAR file or one with a password. Unpack it in the analysis machine and analyze the folder |
+| `PACKED: ...` | The program is compressed or protected and `slk` saw little of it. Do not read an empty result as harmless |
 | `... has no detection files` | The folder comes from an older version. Run `slk analyze` on the samples again |
 | `several inputs are named ...` | Two files share a name. Analyze them separately |
 | `exists and differs; use --force` | An older or edited guide is installed. Add `--force` to replace it |

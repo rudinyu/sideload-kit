@@ -123,6 +123,9 @@ _CALLS = [(what, lvl, re.compile(p, _ON)) for what, lvl, p in (
     ('records keystrokes or the screen', MEDIUM, r'GetAsyncKeyState|CopyFromScreen|SetWindowsHookEx'),
     ('runs other programs', WEAK, r'WScript\.Shell|Shell\.Application|\.ShellExecute|Start-Process|Win32_Process\b[^\0]{0,120}Create|\bShell\s*\('),
     ('ignores the script policy', WEAK, r'-e(?:x|p|xec\w*)\s+(?:bypass|unrestricted)|Set-ExecutionPolicy\s+(?:bypass|unrestricted)'))]
+ACTS = {'downloads something and runs it', 'downloads something', 'runs programs with a hidden window', 'runs other programs', 'loads a program straight into memory', 'writes into another process', 'runs hidden, encoded PowerShell',
+        'uses a Windows tool to run remote code'}
+SCHEMA = re.compile(r'^https?://(?:schemas?\.|www\.w3\.org|purl\.org|ns\.adobe\.com|iptc\.org|www\.iec\.ch|relaxng\.org|java\.sun\.com/xml|docs\.oasis-open\.org)', re.I)      # names of XML vocabularies, not places
 # web pages and JavaScript programs use these words for other things
 _WEB_ONLY = {ft.JS, ft.HTML}
 _WSH = re.compile(r'new ActiveXObject\s*\(|\bWScript\.\w|\bCreateObject\s*\(')
@@ -182,6 +185,11 @@ def analyze(raw: bytes, fmt: str, base: int = 0, depth: int = 0, where: str = 'f
     uniq = {}
     for i in res['iocs']: uniq.setdefault((i['kind'], i['value']), i)
     res['iocs'] = list(uniq.values())
+    if depth == 0 and not web:                               # the host itself is not readable: joining a path to a visible host is ordinary
+        readable = re.sub('%([2-7][0-9a-fA-F])', lambda m: chr(int(m[1], 16)), text)                             # %3A and the like are ordinary in addresses
+        hid = next((i for i in res['iocs'] if i['kind'] == 'url' and i['how'] == 'decoded' and not SCHEMA.match(i['value']) and re.split('[/:?]', i['value'].split('//', 1)[1])[0] not in readable), None)
+        act = next((f for f in res['findings'] if f['what'] in ACTS), None)
+        if hid: res['findings'].append(dict(what='hides an address and runs or downloads programs' if act else 'hides an address from plain reading', strength=STRONG, where=f'{where} {hid["offset"]:#x}', seen=_short(hid['value'])))
     best = {}
     for f in res['findings']: best.setdefault(f['what'], f)
     res['findings'] = list(best.values())

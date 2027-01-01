@@ -43,7 +43,7 @@ def test_behaviour(fmt, src, want): assert want in what(script_x.analyze(src.enc
 
 @pytest.mark.parametrize('fmt, src', [
     (ft.JS, 'window.top = this.me; eval(x); curl(1); child.exec("ls"); import a from "lodash.top"'), (ft.PS, 'Get-ChildItem | Where-Object { $_.Name -eq "a" }\n[Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms")'),
-    (ft.HTML, '<html><script src="jquery.js"></script><p>Start-Process and mshta https: are words</p></html>'), (ft.VBS, 'MsgBox "hello"'), (ft.PY, 'print("hi")')])
+    (ft.PS, "$u='https%3A%2F%2Fvendor-site.buzz%2Fa'\nStart-Job {}"), (ft.HTML, '<html><script src="jquery.js"></script><p>Start-Process and mshta https: are words</p></html>'), (ft.VBS, 'MsgBox "hello"'), (ft.PY, 'print("hi")')])
 def test_ordinary_code_is_quiet(fmt, src):
     a = script_x.analyze(src.encode(), fmt); assert not a['findings'] and not [i for i in a['iocs'] if i['kind'] == 'domain' and i['value'] != 'lodash.top']
 
@@ -80,3 +80,8 @@ def test_same_names_do_not_overwrite(tmp_path, fx64):
     for n, pad in (('a.js', b''), ('a.html', b'\0' * 8)): (tmp_path / n).write_text('var b="' + base64.b64encode(fx64.data + pad).decode() + '"')
     res = pipeline.run_case(str(tmp_path), str(tmp_path / 'o')); kids = [f for f in res['files'] if f.get('origin')]
     assert len({f['path'] for f in kids}) == 2 and all(pipeline._hashes(open(f['path'], 'rb').read())['sha256'] == f['sha256'] for f in kids)
+
+
+def test_picture_in_a_style_sheet_is_not_hidden_text():
+    svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>').decode()
+    assert not script_x.analyze(f'a {{ background: url(data:image/svg+xml;base64,{svg}) }}'.encode(), ft.TEXT)['findings']
