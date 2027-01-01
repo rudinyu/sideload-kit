@@ -116,18 +116,7 @@ slk skill --install ~/.claude/skills
 如果 AI 沒有使用這份指引，就跟它說：「執行 `slk skill` 並照著做」。AI 可能出錯，封鎖任何位址之前，
 請先和 `iocs.csv` 核對。另外，AI 讀到的內容會傳給它的服務商。
 
-**案件資料不想離開這台電腦時：** 安裝並啟動 [Ollama](https://ollama.com) 後，可以請本機的小模型把分析結果寫成白話說明：
-
-```bash
-ollama pull qwen3.5:9b
-slk explain out/teniodl --model qwen3.5:9b
-slk explain out/teniodl --model qwen3.5:9b --lang zh-TW
-```
-
-結果是同一個資料夾裡的 `ai_explanation.md`。位址表和「還不能確定的事」由 `slk` 產生，只有「AI 說明」底下的文字是模型寫的。
-文字裡如果有報告中沒有的位址、雜湊值或檔名，會標上 `[報告裡沒有]`，但 `slk` 無法檢查推論對不對，而小模型確實會寫錯細節。
-請一次只說明一個案件：一份報告有好幾個映像檔時，模型會把它們混在一起。
-報告只會傳給這台電腦上的伺服器，Ollama 的雲端模型會被拒絕。
+不想讓案件資料離開這台電腦，可以改用本機模型，請看步驟 6。
 
 ## 5. 深入分析（選用）
 
@@ -155,6 +144,56 @@ slk xrefs out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x14003e130
 
 其他指令請看 `slk --help`。
 
+## 6. 用自己電腦上的模型說明案件（選用）
+
+`slk explain` 會請本機的小模型把分析結果寫成白話說明，資料不會離開這台電腦。它需要 [Ollama](https://ollama.com)。
+請先開啟 Ollama 應用程式，或執行下面這行並讓視窗開著：
+
+```bash
+ollama serve
+```
+
+**準備模型，只要一次。** 可以下載一個（約 7.6 GB）：
+
+```bash
+ollama pull qwen3.5:9b
+```
+
+也可以用你已經有的 `.gguf` 檔。建立一個名為 `Modelfile` 的文字檔，內容只有這一行：
+
+```
+FROM /path/to/model.gguf
+```
+
+再匯入。Ollama 會自己存一份複本，所以會再占用同樣大小的空間：
+
+```bash
+ollama create mymodel -f Modelfile
+```
+
+**說明案件。** 先分析，再把輸出資料夾交給 `slk explain`：
+
+```bash
+slk analyze case1/ -o out/case1
+slk explain out/case1 --model mymodel
+slk explain out/case1 --model mymodel --lang zh-TW
+```
+
+用 `ollama list` 可以查模型名稱。只裝了一個模型時，可以省略 `--model`。較新的 Mac 不到一分鐘就會完成，沒有快速顯示晶片的電腦會比較久。
+結果會顯示在畫面上，並存成同一個資料夾裡的 `ai_explanation.md`：
+
+| 部分 | 誰寫的 | 用途 |
+|---|---|---|
+| 分析結果 | `slk` | 位址、連接埠和可疑檔案，都附上來源 |
+| 還不能確定的事 | `slk` | 封鎖之前要先查證的事 |
+| AI 說明 | 模型 | 幫助看懂案件，不能當證據 |
+
+- **模型會寫錯。** 實測時，它常把 DLL 做的事說成是 EXE 做的。請用 `report.md` 核對它寫的步驟。
+- **`[報告裡沒有]`** 表示這個位址、連接埠、雜湊值或檔名是模型寫錯或編造的，請不要使用。
+  如果值是真的、推論是錯的，就不會標出來。
+- **一次只說明一個案件。** 一份報告有好幾個映像檔時，模型會把它們混在一起。
+- Ollama 的雲端模型會把報告傳出去，所以會被拒絕。
+
 ## 更新與移除
 
 ```bash
@@ -179,4 +218,7 @@ uv tool uninstall sideload-kit
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |
 | `exists and differs; use --force` | 已裝了較舊或改過的指引，加上 `--force` 可以覆蓋 |
 | `no model server at ...` | 啟動 Ollama 再執行一次 `slk explain`。`slk` 的其他功能不需要它 |
+| `choose a model with --model` | 加上 `--model` 和訊息裡列出的其中一個名稱 |
+| `the report needs a context of ...` | 一次分析少一點檔案；電腦記憶體夠的話，也可以調高 `--ctx` |
+| `no answer within ... seconds` | 換小一點的模型，或延長時間，例如 `--timeout 1800` |
 | `no Ghidra at ...` | 安裝 Ghidra，或把 `GHIDRA_INSTALL_DIR` 設成它的資料夾 |

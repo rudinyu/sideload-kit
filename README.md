@@ -64,6 +64,7 @@ An installed copy does not update itself: after `uv tool upgrade`, run `slk skil
 ### Or a model on your own computer
 `slk explain out/case1/ [--model NAME] [--lang zh-TW]` asks a local [Ollama](https://ollama.com) model to put a finished
 analysis in plain words and writes `out/case1/ai_explanation.md`. It is optional; no other command uses a model.
+Setup, including a `.gguf` file you already have: [step 6 of the guide](docs/how-to-use.md#6-explain-a-case-with-a-model-on-your-computer-optional).
 * **Stays local**: it connects only to `127.0.0.1`, `::1` or `localhost`, ignores proxy settings, follows no redirects, and
   refuses Ollama's cloud models. Whatever listens on that port gets the report, so do not forward it to another machine.
 * **The model decides nothing**: the indicator table and the open points on the page are written by `slk`. Values in the model's text that are not in

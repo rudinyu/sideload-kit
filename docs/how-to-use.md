@@ -118,20 +118,7 @@ GitHub Copilot. The second is for Claude Code. Then open a new chat and ask:
 If the agent does not pick up the guide, tell it: "run `slk skill` and follow it". AI can make mistakes, so compare
 the addresses in its answer with `iocs.csv` before you block anything. What the agent reads is sent to its provider.
 
-**Keep the case on this computer.** With [Ollama](https://ollama.com) installed and running, a small local model can
-explain a finished analysis in plain words:
-
-```bash
-ollama pull qwen3.5:9b
-slk explain out/teniodl --model qwen3.5:9b
-slk explain out/teniodl --model qwen3.5:9b --lang zh-TW
-```
-
-The result is `ai_explanation.md` in the same folder. The table of addresses and the list of open points are written by `slk`; only
-the text under "AI explanation" is the model's. Addresses, hashes and file names in that text that are not in the report are marked
-`[not in the report]`, but `slk` cannot check whether the reasoning is right, and small models do get
-details wrong. Explain one case at a time: with several disk images in one report, the model mixes them up. The report is sent only to a server on this
-computer, and Ollama's cloud models are refused.
+To keep the case on your own computer, use a local model instead: see step 6.
 
 ## 5. Look deeper (optional)
 
@@ -159,6 +146,56 @@ slk xrefs out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x14003e130
 
 Run `slk --help` for the other commands.
 
+## 6. Explain a case with a model on your computer (optional)
+
+`slk explain` asks a small local model to put a finished analysis in plain words. Nothing leaves the computer. It needs
+[Ollama](https://ollama.com); start the Ollama app, or run this and leave the window open:
+
+```bash
+ollama serve
+```
+
+**Get a model, once.** Download one (about 7.6 GB):
+
+```bash
+ollama pull qwen3.5:9b
+```
+
+Or use a `.gguf` file you already have. Create a text file named `Modelfile` with this one line:
+
+```
+FROM /path/to/model.gguf
+```
+
+Then import it. Ollama makes its own copy, so this takes as much disk space again:
+
+```bash
+ollama create mymodel -f Modelfile
+```
+
+**Explain a case.** Analyze first, then give `slk explain` the output folder:
+
+```bash
+slk analyze case1/ -o out/case1
+slk explain out/case1 --model mymodel
+slk explain out/case1 --model mymodel --lang zh-TW
+```
+
+`ollama list` shows the model names. With only one model installed, `--model` can be left out. It takes well under a minute on a recent
+Mac and longer on a computer without a fast graphics chip. The page is printed and saved as `ai_explanation.md` in the same folder:
+
+| Part | Written by | Use it for |
+|---|---|---|
+| Findings | `slk` | Addresses, ports and flagged files, each with its source |
+| Open points | `slk` | What to check before you block anything |
+| AI explanation | the model | Understanding the case. Not evidence |
+
+- **The model makes mistakes.** In tests it often credited the EXE with work the DLL does. Check its steps against `report.md`.
+- **`[not in the report]`** marks an address, port, hash or file name the model got wrong or made up. Do not use it.
+  Wrong reasoning about real values is not marked.
+- **One case at a time.** With several disk images in one report, the model mixes them up.
+- Ollama's cloud models are refused, because they would send the report away.
+
 ## Update and uninstall
 
 ```bash
@@ -183,4 +220,7 @@ uv tool uninstall sideload-kit
 | `several inputs are named ...` | Two files share a name. Analyze them separately |
 | `exists and differs; use --force` | An older or edited guide is installed. Add `--force` to replace it |
 | `no model server at ...` | Start Ollama, then run `slk explain` again. Everything else in `slk` works without it |
+| `choose a model with --model` | Add `--model` and one of the names listed in the message |
+| `the report needs a context of ...` | Analyze fewer files at once, or raise `--ctx` if the computer has enough memory |
+| `no answer within ... seconds` | Use a smaller model, or a longer limit such as `--timeout 1800` |
 | `no Ghidra at ...` | Install Ghidra, or set `GHIDRA_INSTALL_DIR` to its folder |
