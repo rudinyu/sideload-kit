@@ -1,7 +1,7 @@
 """Module 7: ZIP, 7-Zip, RAR, cabinet and single-file (gzip, bzip2, xz) archives. Limits keep a zip bomb from filling the disk; whatever is left out is said so."""
 from __future__ import annotations
-import bz2, hashlib, hmac, io, lzma, struct, zipfile, zlib
-from . import aes, cab, rar, sevenzip
+import bz2, hashlib, hmac, io, lzma, re, struct, zipfile, zlib
+from . import aes, cab, deflate64, rar, sevenzip
 
 MAX_ONE, MAX_ALL, MAX_COUNT = 200_000_000, 500_000_000, 300
 PASSWORDS = (b'infected', b'malware', b'virus', b'password', b'1234', b'12345', b'123456')        # customs of people who share samples, and of lures
@@ -16,14 +16,57 @@ def name_of(i: zipfile.ZipInfo) -> str:
         except UnicodeDecodeError: pass
     return i.filename
 
+def open_zip(raw: bytes) -> zipfile.ZipFile:
+    """ZipFile for raw. A false 'version needed' makes Python refuse the whole archive but not Windows, so it is corrected first. Raises ValueError."""
+    try:
+        try: return zipfile.ZipFile(io.BytesIO(raw))
+        except NotImplementedError: b = re.sub(rb'(?s)(PK\x01\x02..)..', lambda m: m[1] + b'\x14\0', raw); return zipfile.ZipFile(io.BytesIO(b))
+    except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError, struct.error, IndexError, OverflowError) as ex: raise ValueError(f'damaged archive ({ex})') from None
+
 def read(z: zipfile.ZipFile, i: zipfile.ZipInfo, limit: int = MAX_ONE, pwd: bytes | None = None) -> bytes:
     """One member, at most limit bytes whatever its header claims. Raises ValueError when it is larger or damaged."""
     try:
         if i.compress_type == 99: return _winzip(z, i, limit, pwd)
+        if i.compress_type not in (0, 8, 12, 14):              # older or newer methods, which zipfile does not know
+            d = _member(z, i)
+            if i.flag_bits & 1:
+                if len(d) > sevenzip.MAX_AES: raise ValueError('encrypted and too large to decrypt here')
+                d = _zipcrypto(d, pwd or b'')
+                if d[11] != (i._raw_time >> 8 if i.flag_bits & 8 else i.CRC >> 24) & 255: raise RuntimeError('wrong password')
+                d = d[12:]
+            d = _expand(i.compress_type, d, i.file_size, limit)
+            if zlib.crc32(d) != i.CRC: raise ValueError('checksum is wrong')
+            return d
         with z.open(i, pwd=pwd) as f: d = f.read(limit + 1)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, OSError) as ex: raise ValueError(str(ex) or 'damaged') from None
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, OSError, lzma.LZMAError) as ex: raise ValueError(str(ex) or 'damaged') from None
     if len(d) > limit: raise ValueError(f'larger than {limit} bytes')
     return d
+
+def _member(z: zipfile.ZipFile, i: zipfile.ZipInfo) -> bytes:
+    """The bytes of a member as they are stored."""
+    z.fp.seek(i.header_offset); h = z.fp.read(30)
+    if len(h) < 30: raise ValueError('damaged')
+    a, b = struct.unpack_from('<HH', h, 26); z.fp.seek(a + b, 1); return z.fp.read(i.compress_size)
+
+def _zipcrypto(d: bytes, pwd: bytes) -> bytes:
+    """Undo the old ZIP encryption; the first 12 bytes of the result are its header."""
+    t = [zlib.crc32(bytes([i]), 0xFFFFFFFF) ^ 0xFFFFFFFF for i in range(256)]; a, b, c = 0x12345678, 0x23456789, 0x34567890; out = bytearray()
+    def mix(x):
+        nonlocal a, b, c
+        a = a >> 8 ^ t[(a ^ x) & 255]; b = (b + (a & 255)) * 134775813 + 1 & 0xFFFFFFFF; c = c >> 8 ^ t[(c ^ b >> 24) & 255]
+    for x in pwd: mix(x)
+    for x in d: k = c & 0xFFFF | 2; x ^= k * (k ^ 1) >> 8 & 255; out.append(x); mix(x)
+    return bytes(out)
+
+def _expand(how: int, d: bytes, size: int, limit: int) -> bytes:
+    """Undo compression method `how` of a ZIP member with `size` bytes of content."""
+    if size > limit: raise ValueError(f'larger than {limit} bytes')
+    if how == 0: return d
+    if how == 8: return zlib.decompressobj(-15).decompress(d, limit + 1)
+    if how == 9: return deflate64.inflate(d, size)
+    if how == 12: return bz2.BZ2Decompressor().decompress(d, limit + 1)
+    if how == 95: return lzma.LZMADecompressor(lzma.FORMAT_XZ).decompress(d, limit + 1)
+    raise ValueError({98: 'PPMd compression (in ZIP)', 6: 'compression of PKZIP 1 (Implode)', 1: 'compression of PKZIP 1 (Shrink)'}.get(how, f'compression {how}') + ' is not supported')
 
 def _winzip(z: zipfile.ZipFile, i: zipfile.ZipInfo, limit: int, pwd: bytes | None) -> bytes:
     """A member with WinZip AES encryption. RuntimeError for a wrong password, like zipfile."""
@@ -32,17 +75,15 @@ def _winzip(z: zipfile.ZipFile, i: zipfile.ZipInfo, limit: int, pwd: bytes | Non
     if k + 11 > len(x) or x[k + 8] not in (1, 2, 3): raise ValueError('damaged')
     n, how = 8 + 8 * x[k + 8], struct.unpack_from('<H', x, k + 9)[0]
     if i.compress_size > sevenzip.MAX_AES: raise ValueError('encrypted and too large to decrypt here')
-    z.fp.seek(i.header_offset); h = z.fp.read(30); a, b = struct.unpack_from('<HH', h, 26); z.fp.seek(a + b, 1); d = z.fp.read(i.compress_size); s = n // 2
+    d = _member(z, i); s = n // 2
     key = hashlib.pbkdf2_hmac('sha1', pwd or b'', d[:s], 1000, 2 * n + 2); body = d[s + 2:-10]
     if key[-2:] != d[s:s + 2] or hmac.new(key[n:2 * n], body, 'sha1').digest()[:10] != d[-10:]: raise RuntimeError('wrong password')
-    body = aes.ctr_zip(key[:n], body)
-    if how == 8: body = zlib.decompressobj(-15).decompress(body, limit + 1)
-    elif how: raise ValueError(f'compression {how} is not supported')
+    body = _expand(how, aes.ctr_zip(key[:n], body), i.file_size, limit)
     if len(body) > limit: raise ValueError(f'larger than {limit} bytes')
     return body
 
 def _packed(raw: bytes, reader) -> dict:
-    """analyze() for the readers that return (files, problems, needs a password)."""
+    """analyze() for the readers that return (files, problems, needs a password). raw: whatever the reader takes."""
     res = dict(iocs=[], findings=[], children=[], text=None); got, bad, locked, used = [], [], False, None
     note = lambda what, lvl='', seen='': res['findings'].append(dict(what=what, strength=lvl, where='file offset 0x0', seen=seen))
     try: got, bad, locked = reader(raw, MAX_ALL, None)
@@ -93,8 +134,8 @@ def analyze(raw: bytes) -> dict:
     """Members as children ({name, data, offset of the local header, note}); findings for passwords and for anything not read."""
     res = dict(iocs=[], findings=[], children=[], text=None)
     note = lambda what, at=0, lvl='', seen='': res['findings'].append(dict(what=what, strength=lvl, where=f'file offset {at:#x}', seen=seen))
-    try: z = zipfile.ZipFile(io.BytesIO(raw))
-    except (zipfile.BadZipFile, ValueError, OSError) as ex: note(f'NOT OPENED: damaged archive ({ex})'); return res
+    try: z = open_zip(raw)
+    except ValueError as ex: note(f'NOT OPENED: {ex}'); return res
     todo = [i for i in z.infolist() if not i.is_dir()]
     if len(todo) > MAX_COUNT: note(f'NOT OPENED: only the first {MAX_COUNT} of {len(todo)} files were read'); todo = todo[:MAX_COUNT]
     total, pwd, locked = 0, None, []

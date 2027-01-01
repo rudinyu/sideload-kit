@@ -8,7 +8,7 @@ No rule is made when a script has too little of its own, or only names that look
 from __future__ import annotations
 import os, re
 from typing import Iterator
-from . import filetype as ft
+from . import archive, filetype as ft
 from .scan import Str
 
 HOLDERS = (ft.ZIP, ft.SEVENZIP, ft.RAR, ft.CAB, ft.TAR, ft.GZIP, ft.XZ, ft.BZIP2, ft.JAR, ft.APK)
@@ -115,7 +115,7 @@ def inside(raw: bytes, name: str, depth: int = 0, budget: list[int] | None = Non
 
 def macro_projects(raw: bytes) -> list[tuple[str, bytes]]:
     """vbaProject.bin files of a new-style Office document."""
-    import io, zipfile, zlib
+    import zipfile, zlib
     try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as z: return [(i.filename, z.read(i)) for i in z.infolist() if i.filename.lower().endswith('.bin') and 'vbaproject' in i.filename.lower() and i.file_size < 50_000_000][:4]
+        with archive.open_zip(raw) as z: return [(i.filename, z.read(i)) for i in z.infolist() if i.filename.lower().endswith('.bin') and 'vbaproject' in i.filename.lower() and i.file_size < 50_000_000][:4]
     except (zipfile.BadZipFile, OSError, ValueError, zlib.error, RuntimeError, NotImplementedError): return []

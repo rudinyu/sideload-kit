@@ -1,8 +1,8 @@
-"""Module 7: RAR archives, versions 4 (2.9) and 5, written from the published format. Every file is checked against its CRC, so a wrong result is never
-passed on. Older compression, PPMd text compression, special filters and archives split over several files are reported as not opened."""
+"""Module 7: RAR archives, in one file or several, written from the published format. Every file is checked against its CRC, so a wrong result is never
+passed on. Versions 2.0 to 7 are read; the compression of RAR 1.5, dictionaries over 4 GB (RAR 7) and filters with a program of their own are reported as not opened."""
 from __future__ import annotations
 import hashlib, hmac, struct, zlib
-from . import aes
+from . import aes, ppmd
 from .cab import table
 from .sevenzip import MAX_AES, Locked
 
@@ -46,7 +46,7 @@ def _copy(w: bytearray, d: int, n: int) -> None:
 
 class Decoder:
     """Keeps the window between the files of a solid archive."""
-    def __init__(self): self.w = bytearray(); self.old = [0, 0, 0, 0]; self.last = self.ldist = 0; self.t = None; self.lens = [0] * 404; self.filters = []; self.flast = 0; self.flen = []
+    def __init__(self): self.w = bytearray(); self.old = [0, 0, 0, 0]; self.last = self.ldist = 0; self.t = None; self.lens = [0] * 404; self.filters = []; self.flast = 0; self.flen = []; self.ppm = self.model = None; self.escape = 2
     def _push(self, d: int) -> None: self.old = [d, *self.old[:3]]
     def _front(self, k: int) -> int: d = self.old.pop(k); self.old.insert(0, d); return d
 
@@ -96,16 +96,26 @@ class Decoder:
     def _len5(r: _Bits, s: int) -> int: return 2 + s if s < 8 else 2 + ((4 | s & 3) << s // 4 - 1) + r.get(s // 4 - 1)
 
     def _tables4(self, r: _Bits) -> None:
-        r.p = (r.p + 7) // 8 * 8
-        if r.peek(1): raise ValueError('PPMd compression is not supported')
+        r.p = (r.p + 7) // 8 * 8; self.ppm = None
+        if r.peek(1):                                       # a block of PPMd text compression
+            f = r.get(8); mem = r.get(8) if f & 32 else 0
+            if f & 64: self.escape = r.get(8)
+            self.ppm = ppmd.RangeRar(r.b[:r.end >> 3], r.p >> 3); order = (f & 31) + 1; order = 16 + (order - 16) * 3 if order > 16 else order
+            if f & 32: self.model = ppmd.Model(order, mem + 1 << 20) if order > 1 else None
+            if not self.model: raise ValueError('damaged data')
+            self.t = self.t or [([0], 0)] * 4; return
         keep = r.get(2) & 1; ls = self.lens = _lens(r, 404, self.lens if keep else [0] * 404); self.lrep = self.lprev = 0
         self.t = [table(ls[a:b]) for a, b in ((0, 299), (299, 359), (359, 376), (376, 404))]
 
     def v4(self, src: bytes, size: int, solid: bool) -> bytes:
         w, start, todo, r = self.w, len(self.w), [], _Bits(src); goal = start + size
-        if not solid: self.lens = [0] * 404; self.filters, self.flen, self.flast = [], [], 0
-        if not solid or not self.t: self._tables4(r)
+        if not solid: self.lens = [0] * 404; self.filters, self.flen, self.flast = [], [], 0; self.escape = 2
+        if not solid or not self.t or self.ppm: self._tables4(r)
         while len(w) < goal:
+            if self.ppm:
+                if start + ppmd.MAX_PPMD < goal: raise ValueError('PPMd compression: larger than the limit')
+                if self._text(r, goal, todo, start): continue
+                break
             if r.p > r.end: raise ValueError('cut short')
             lit, dis, low, rep = self.t; s = r.sym(lit)
             if s < 256: w.append(s); continue
@@ -129,7 +139,9 @@ class Decoder:
             elif s < 263: d = self._front(s - 259); k = r.sym(rep); self.last, self.ldist = _LB[k] + 2 + r.get(_LX[k]), d; _copy(w, d, self.last)
             else: k = s - 263; d = (0, 4, 8, 16, 32, 64, 128, 192)[k] + 1 + r.get((2, 2, 3, 4, 5, 6, 6, 6)[k]); self._push(d); self.last, self.ldist = 2, d; _copy(w, d, 2)
         else:                                               # the end mark may follow, and says whether the next file brings new tables
-            if r.p < r.end and self.t[0][0][r.peek(self.t[0][1])] >> 5 == 256:
+            if self.ppm:
+                if self.model.decode(self.ppm) == self.escape and self.model.decode(self.ppm) in (0, 2): self.t = None
+            elif r.p < r.end and self.t[0][0][r.peek(self.t[0][1])] >> 5 == 256:
                 r.sym(self.t[0])
                 if not r.get(1) and r.get(1): self.t = None
         if len(w) != goal: raise ValueError('cut short')
@@ -140,6 +152,64 @@ class Decoder:
             b = out[at:at + n]; a = regs.get(0, 0)
             out[at:at + n] = _delta(b, a) if kind == 'delta' else _rgb(b, a, regs.get(1, 0)) if kind == 'rgb' else _audio(b, a) if kind == 'audio' else _calls(b, at, kind == 'e9', 0xFFFFFFFF)
         return bytes(out)
+
+    def v2(self, src: bytes, size: int, solid: bool) -> bytes:
+        """Compression of RAR 2.0 to 2.8, with its own mode for sound."""
+        w, r = self.w, _Bits(src); goal = len(w) + size; start = len(w)
+        if not solid: self.lens2 = [0] * 1028; self.t = None; self.sound = []
+        def tables():
+            f = r.get(2); self.sound = [] if not f & 2 else self.sound or [None]; keep = f & 1
+            if not keep: self.lens2 = [0] * 1028
+            ch = r.get(2) + 1 if f & 2 else 0; total = 257 * ch or 374; t, out, old = table([r.get(4) for _ in range(19)]), [], self.lens2
+            while len(out) < total:
+                s = r.sym(t)
+                if s < 16: out.append(s + old[len(out)] & 15); continue
+                if s == 16 and not out: raise ValueError('damaged data')
+                n = r.get(2) + 3 if s == 16 else r.get(3) + 3 if s == 17 else r.get(7) + 11; out += [out[-1] if s == 16 else 0] * n
+            ls = self.lens2 = out[:total] + [0] * (1028 - total)
+            if ch: self.t = [table(ls[257 * i:257 * i + 257]) for i in range(ch)]; self.sound = self.sound if len(self.sound) == ch and self.sound[0] else [_Channel() for _ in range(ch)]
+            else: self.t = [table(ls[a:b]) for a, b in ((0, 298), (298, 346), (346, 374))]
+        if not self.t: tables()
+        self.turn = getattr(self, 'turn', 0) if solid else 0; self.near = getattr(self, 'near', 0) if solid else 0
+        while len(w) < goal:
+            if r.p > r.end: raise ValueError('cut short')
+            if self.sound:
+                s = r.sym(self.t[self.turn])
+                if s == 256: tables(); self.turn = 0; continue
+                v, self.near = self.sound[self.turn].decode(s, self.near); w.append(v); self.turn = (self.turn + 1) % len(self.sound); continue
+            s = r.sym(self.t[0])
+            if s < 256: w.append(s); continue
+            if s == 269: tables(); continue
+            if s >= 270: n = _LB[s - 270] + 3 + r.get(_LX[s - 270]); k = r.sym(self.t[1]); d = _DB[k] + 1 + r.get(_DX[k]); n += (d >= 0x2000) + (d >= 0x40000)
+            elif s == 256: d, n = self.ldist, self.last
+            elif s < 261: d = self.old[s - 257]; k = r.sym(self.t[2]); n = _LB[k] + 2 + r.get(_LX[k]); n += (d >= 0x101) + (d >= 0x2000) + (d >= 0x40000)
+            else: k = s - 261; d = (0, 4, 8, 16, 32, 64, 128, 192)[k] + 1 + r.get((2, 2, 3, 4, 5, 6, 6, 6)[k]); n = 2
+            self._push(d); self.last, self.ldist = n, d; _copy(w, d, n)
+        if len(w) != goal: raise ValueError('cut short')
+        if r.end - r.p >= 40 or r.p < r.end:                     # new tables for the next file may follow
+            t = self.t[self.turn if self.sound else 0]; v = t[0][r.peek(t[1])]
+            if v and v >> 5 == (256 if self.sound else 269) and r.end - r.p > 40: r.sym(t); tables()
+        return bytes(w[start:goal])
+
+    def _text(self, r: _Bits, goal: int, todo: list, start: int) -> bool:
+        """Decode one PPMd block into the window. False when the file ends here."""
+        w, rc, esc, get = self.w, self.ppm, self.escape, self.model.decode
+        while len(w) < goal:
+            c = get(rc)
+            if c < 0: raise ValueError('damaged data')
+            if c != esc: w.append(c); continue
+            k = get(rc)
+            if k == 0: r.p = rc.p * 8; self._tables4(r); return True
+            if k == 2: self.t = None; return False
+            if k == 3:
+                class Bytes:                                # the same record, but every byte comes through the model
+                    def get(_, n): return get(rc) & 255 if n == 8 else (get(rc) & 255) << 8 | get(rc) & 255
+                todo.append(self._filter4(Bytes(), len(w) - start))
+            elif k == 4: d = (get(rc) & 255) << 16 | (get(rc) & 255) << 8 | get(rc) & 255; _copy(w, d + 2, (get(rc) & 255) + 32)
+            elif k == 5: _copy(w, 1, (get(rc) & 255) + 4)
+            elif k < 0: raise ValueError('damaged data')
+            else: w.append(esc)
+        return True
 
     def _filter4(self, r: _Bits, here: int) -> tuple:
         """Version 4 filters are small programs; only the standard ones are known, by their checksum. None is ever executed."""
@@ -166,6 +236,19 @@ class Decoder:
         if new: n = num(); code = bytes(c.get(8) for _ in range(min(n, 65536))); self.filters[k] = {(53, 0xAD576887): 'e8', (57, 0x3CD7E57E): 'e9', (29, 0x0E06077D): 'delta', (149, 0x1C2C5DC8): 'rgb', (216, 0xBC85E701): 'audio'}.get((n, zlib.crc32(code)))
         if not self.filters[k]: raise ValueError('uses a special filter that is not supported')
         return at, self.flen[k], self.filters[k], regs
+
+class _Channel:
+    """Prediction of one sound channel in RAR 2 archives."""
+    def __init__(self): self.k, self.d, self.dif, self.n, self.last, self.delta = [0] * 5, [0] * 4, [0] * 11, 0, 0, 0
+    def decode(self, x: int, near: int) -> tuple[int, int]:
+        self.n += 1; d, k = self.d, self.k; d[3], d[2] = d[2], d[1]; d[1] = self.delta - d[0]; d[0] = self.delta; five = (*d, near)
+        v = (8 * self.last + sum(a * b for a, b in zip(k, five)) >> 3 & 255) - x & 255; y = ((x ^ 128) - 128) * 8; self.dif[0] += abs(y)
+        for i, q in enumerate(five): self.dif[2 * i + 1] += abs(y - q); self.dif[2 * i + 2] += abs(y + q)
+        self.delta = (v - self.last & 255 ^ 128) - 128; self.last = v
+        if not self.n & 31:
+            j = self.dif.index(min(self.dif)); self.dif = [0] * 11
+            if j: q = (j - 1) // 2; k[q] += (-1 if k[q] >= -16 else 0) if j & 1 else (1 if k[q] < 16 else 0)
+        return v, self.delta
 
 _LB = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224]
 _LX = [0] * 8 + [i for i in range(1, 6) for _ in range(4)]
@@ -265,7 +348,7 @@ def _files5(raw: bytes, pwd: str | None):
                 sz, x = _vint(h, x); ty, y = _vint(h, x)
                 if ty == 1: _, y = _vint(h, y); ef, y = _vint(h, y); enc = dict(power=h[y], salt=h[y + 1:y + 17], iv=h[y + 17:y + 33], check=h[y + 33:y + 41] if ef & 1 else None, tweak=bool(ef & 2))
                 x += sz
-            if not ff & 1: yield dict(name=h[i:i + nl].decode('utf-8', 'replace'), size=size, crc=crc, method=ci >> 7 & 7, ver=5 if ci & 63 == 0 else 7, solid=bool(ci & 64), data=raw[nxt:nxt + ds], packed=ds, offset=o, enc=enc, split=bool(fl & 0x18))
+            if not ff & 1: yield dict(name=h[i:i + nl].decode('utf-8', 'replace'), size=size, crc=crc, method=ci >> 7 & 7, ver=5 if ci & 63 == 0 or ci & 0x100000 else 7, solid=bool(ci & 64), data=raw[nxt:nxt + ds], packed=ds, offset=o, enc=enc, before=bool(fl & 8), after=bool(fl & 16))
         o = nxt + ds
 
 def _files4(raw: bytes, pwd: str | None):
@@ -287,7 +370,7 @@ def _files4(raw: bytes, pwd: str | None):
             if fl & 0x100: hi, hu = struct.unpack_from('<II', h, i); ds |= hi << 32; size |= hu << 32; i += 8
             nm = h[i:i + nl]; i += nl
             if t == 0x74 and fl & 0xE0 != 0xE0:
-                yield dict(name=_name4(nm, bool(fl & 0x200)), size=size, crc=crc, method=meth - 0x30, ver=ver, solid=bool(fl & 0x10), data=raw[nxt:nxt + ds], packed=ds, offset=o, enc=dict(salt=h[i:i + 8] if fl & 0x400 else b'') if fl & 4 else None, split=bool(fl & 3))
+                yield dict(name=_name4(nm, bool(fl & 0x200)), size=size, crc=crc, method=meth - 0x30, ver=ver, solid=bool(fl & 0x10), data=raw[nxt:nxt + ds], packed=ds, offset=o, enc=dict(salt=h[i:i + 8] if fl & 0x400 else b'') if fl & 4 else None, before=bool(fl & 1), after=bool(fl & 2))
         o = nxt + ds
 
 def _name4(b: bytes, uni: bool) -> str:
@@ -323,7 +406,8 @@ def _key4(pwd: str, salt: bytes) -> tuple[bytes, bytes]:
 
 def _one(f: dict, dec: Decoder, five: bool, pwd: str | None) -> bytes:
     d, crc, e, tweak = f['data'], f['crc'], f['enc'], None
-    if f['split']: raise ValueError('continues in another archive file')
+    if f['before']: raise ValueError('starts in an earlier part of the archive, which is not here')
+    if f['after']: raise ValueError('continues in another part of the archive, which is not here')
     if len(d) < f['packed']: raise ValueError('cut short')
     if e:
         if pwd is None: raise Locked('needs a password')
@@ -335,8 +419,9 @@ def _one(f: dict, dec: Decoder, five: bool, pwd: str | None) -> bytes:
         else: d = aes.cbc_decrypt(*_key4(pwd, e['salt']), d)
     if f['method'] == 0: out = d[:f['size']]
     elif five:
-        if f['ver'] != 5: raise ValueError('compression of RAR 7 is not supported')
+        if f['ver'] != 5: raise ValueError('compression of RAR 7 with a dictionary over 4 GB is not supported')
         out = dec.v5(d, f['size'])
+    elif f['ver'] in (20, 26): out = dec.v2(d, f['size'], f['solid'])
     elif f['ver'] in (29, 36): out = dec.v4(d, f['size'], f['solid'])
     else: raise ValueError(f'compression of RAR version {f["ver"] / 10} is not supported')
     c = zlib.crc32(out)
@@ -344,18 +429,30 @@ def _one(f: dict, dec: Decoder, five: bool, pwd: str | None) -> bytes:
     if crc is not None and c != crc: raise Locked('wrong password') if e else ValueError('checksum is wrong')
     return out
 
-def read(raw: bytes, limit: int, pwd: str | None = None) -> tuple[list[dict], list[str], bool]:
-    """([{name, data, offset}], problems, needs a password), like sevenzip.read."""
-    five = raw[:8] == V5
-    if not five and raw[:7] != V4: raise ValueError('not a RAR archive of version 4 or 5')
+def _all(raws: list[bytes], pwd: str | None):
+    """The files of all parts of an archive; a file that runs over several parts is put together."""
+    held = None
+    for part, raw in enumerate(raws):
+        five = raw[:8] == V5
+        if not five and raw[:7] != V4: raise ValueError('not a RAR archive of version 2 to 7')
+        for f in (_files5 if five else _files4)(raw, pwd):
+            f.update(part=part, five=five)
+            if held and f['before'] and f['name'] == held['name']: held.update(data=held['data'] + f['data'], packed=held['packed'] + f['packed'], crc=f['crc'], after=f['after']); f = held
+            elif held: yield held
+            held = f if f['after'] else None
+            if not held: yield f
+    if held: yield held
+
+def read(raw: bytes | list[bytes], limit: int, pwd: str | None = None) -> tuple[list[dict], list[str], bool]:
+    """([{name, data, offset, part: number of the file it starts in}], problems, needs a password), like sevenzip.read. raw: one archive, or its parts in order."""
     out, bad, locked, total, dec, broken = [], [], False, 0, Decoder(), False
     try:
-        for f in (_files5 if five else _files4)(raw, pwd):
+        for f in _all([raw] if isinstance(raw, bytes) else raw, pwd):
             if not f['solid']: dec = Decoder(); broken = False
             try:
                 if broken: raise ValueError('needs an earlier file that could not be read')
                 if f['size'] > min(limit - total, MAX_RAR if f['method'] else limit): raise ValueError('larger than the limit')
-                d = _one(f, dec, five, pwd); total += len(d); out.append(dict(name=f['name'], data=d, offset=f['offset']))
+                d = _one(f, dec, f['five'], pwd); total += len(d); out.append(dict(name=f['name'], data=d, offset=f['offset'], part=f['part']))
             except Locked: locked = True; broken = bool(f['method'])
             except (ValueError, IndexError, struct.error, TypeError) as ex: bad.append(f'{f["name"]!r}: {ex or "damaged"}'); broken = bool(f['method'])
             if locked and pwd is not None and not out: raise Locked('wrong password')

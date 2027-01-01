@@ -1,36 +1,58 @@
-"""Module 7: cabinet files (.cab, and the ones inside installers): stored, MSZIP and LZX. Quantum and sets split over several files are reported as not opened."""
+"""Module 7: cabinet files (.cab, and the ones inside installers): stored, MSZIP, LZX and Quantum."""
 from __future__ import annotations
 import struct, zlib
+from . import quantum
 
 MAX_LZX = 60_000_000                 # the LZX decoder is pure Python, about 1 MB/s
 
-def read(raw: bytes, limit: int) -> tuple[list[dict], list[str]]:
-    """([{name, data, offset of the directory entry}], problems). Raises ValueError for a broken header."""
+def header(raw: bytes) -> dict:
+    """Start of a cabinet: {flags (1: an earlier cabinet belongs to it, 2: a later one), set, index, folders, files, first, o: offset of the folder table, rf, rd: reserved bytes}."""
     if raw[:4] != b'MSCF' or len(raw) < 36: raise ValueError('not a cabinet')
+    first, = struct.unpack_from('<I', raw, 16); nfold, nfile, flags, sid, idx = struct.unpack_from('<5H', raw, 26); return dict(flags=flags, set=sid, index=idx, folders=nfold, files=nfile, first=first)
+
+def _parse(raw: bytes) -> tuple[dict, list, list]:
+    """(header, folders, files)."""
+    h = header(raw)
     try:
-        first, = struct.unpack_from('<I', raw, 16); nfold, nfile, flags = struct.unpack_from('<3H', raw, 26); o = 36; rf = rd = 0
-        if flags & 4: rh, rf, rd = struct.unpack_from('<HBB', raw, o); o += 4 + rh
+        o, rf = 36, 0; h['rd'] = 0
+        if h['flags'] & 4: rh, rf, h['rd'] = struct.unpack_from('<HBB', raw, o); o += 4 + rh
         for bit in (1, 2):
-            if flags & bit:
+            if h['flags'] & bit:
                 for _ in range(2): o = raw.index(b'\0', o) + 1
-        folds = [struct.unpack_from('<IHH', raw, o + i * (8 + rf)) for i in range(nfold)]
-        files, o = [], first
-        for _ in range(nfile):
+        folds = [struct.unpack_from('<IHH', raw, o + i * (8 + rf)) for i in range(h['folders'])]
+        files, o = [], h['first']
+        for _ in range(h['files']):
             size, at, fold, _, _, attr = struct.unpack_from('<IIHHHH', raw, o); e = raw.index(b'\0', o + 16)
             files.append((raw[o + 16:e].decode('utf-8' if attr & 0x80 else 'latin-1', 'replace'), size, at, fold, o)); o = e + 1
     except (struct.error, ValueError): raise ValueError('damaged cabinet') from None
+    return h, folds, files
+
+def read(raw: bytes | list[bytes], limit: int) -> tuple[list[dict], list[str]]:
+    """([{name, data, offset of the directory entry, part: number of the cabinet}], problems). raw: one cabinet, or a set in order. Raises ValueError for a broken header."""
+    raws = [raw] if isinstance(raw, bytes) else raw; folds, files, open_ = [], [], False        # folds: [[pieces], kind, starts too early, ends too early]
+    for part, b in enumerate(raws):
+        h, fs, es = _parse(b); goes, came = any(e[3] in (0xFFFE, 0xFFFF) for e in es), any(e[3] in (0xFFFD, 0xFFFF) for e in es); base = len(folds)
+        for i, (start, blocks, kind) in enumerate(fs):
+            piece = (b, start, blocks, h['rd'])
+            if i == 0 and came and open_ and folds[-1][1] == kind: folds[-1][0].append(piece); folds[-1][3] = False; base -= 1
+            else: folds.append([[piece], kind, i == 0 and came, False])
+        if goes and folds: folds[-1][3] = True
+        open_ = goes
+        for name, size, at, k, o in es:
+            f = (name, size, at, base + (0 if k in (0xFFFD, 0xFFFF) else len(fs) - 1 if k == 0xFFFE else k), o, part)
+            if k not in (0xFFFD, 0xFFFF) or not any(f[:4] == g[:4] for g in files): files.append(f)
     out, bad, total = [], [], 0
-    if flags & 3: bad.append('part of a set of several cabinets; files that continue in another part are missing')
-    for k, (start, blocks, kind) in enumerate(folds):
+    for k, (pieces, kind, early, late) in enumerate(folds):
         mine = [f for f in files if f[3] == k]; need = max((f[1] + f[2] for f in mine), default=0)
         if not mine: continue
+        if early: bad.append(f'{len(mine)} files, first {mine[0][0]!r}: start in an earlier cabinet of the set, which is not here'); continue
         if need > min(limit - total, MAX_LZX if kind & 15 == 3 else limit): bad.append(f'{len(mine)} files: larger than the limit'); continue
-        try: data = _folder(raw, start, blocks, kind, rd, need)
+        try: data = _folder(pieces, kind, need)
         except (ValueError, struct.error, IndexError, zlib.error) as ex: bad.append(f'{len(mine)} files: {ex or "damaged"}'); continue
         total += len(data)
-        for name, size, at, _, off in mine:
-            if at + size <= len(data): out.append(dict(name=name.replace('\\', '/'), data=data[at:at + size], offset=off))
-            else: bad.append(f'{name!r}: cut short')
+        for name, size, at, _, off, part in mine:
+            if at + size <= len(data): out.append(dict(name=name.replace('\\', '/'), data=data[at:at + size], offset=off, part=part))
+            else: bad.append(f'{name!r}: ' + ('continues in another cabinet that is not here' if late else 'cut short'))
     return out, bad
 
 def _sum(d: bytes, s: int = 0) -> int:
@@ -38,14 +60,17 @@ def _sum(d: bytes, s: int = 0) -> int:
     for v in struct.unpack(f'<{n // 4}I', d[:n]): s ^= v
     return s ^ int.from_bytes(d[n:], 'big')
 
-def _folder(raw, o, blocks, kind, rd, need) -> bytes:
-    parts, sizes, have = [], [], 0
-    for _ in range(blocks):
-        c, n, u = struct.unpack_from('<IHH', raw, o); d = raw[o + 8 + rd:o + 8 + rd + n]
-        if len(d) < n: raise ValueError('cut short')
-        if c and _sum(raw[o + 4:o + 8 + rd], _sum(d)) != c: raise ValueError('checksum is wrong')
-        parts.append(d); sizes.append(u); have += u; o += 8 + rd + n
-        if have >= need: break
+def _folder(pieces: list, kind: int, need: int) -> bytes:
+    """Content of a folder. pieces: [(cabinet, offset of the first block, number of blocks, reserved bytes)]; a block may begin at the end of one piece and end in the next."""
+    parts, sizes, have, held = [], [], 0, b''
+    for raw, o, blocks, rd in pieces:
+        for _ in range(blocks):
+            if have >= need: break
+            c, n, u = struct.unpack_from('<IHH', raw, o); d = raw[o + 8 + rd:o + 8 + rd + n]
+            if len(d) < n: raise ValueError('cut short')
+            if c and _sum(raw[o + 4:o + 8 + rd], _sum(d)) != c: raise ValueError('checksum is wrong')
+            o += 8 + rd + n; held += d
+            if u: parts.append(held); sizes.append(u); have += u; held = b''
     k = kind & 15
     if k == 0: return b''.join(parts)
     if k == 1:
@@ -56,7 +81,8 @@ def _folder(raw, o, blocks, kind, rd, need) -> bytes:
             if len(out) != u: raise ValueError('damaged MSZIP block')
         return b''.join(res)
     if k == 3: return lzx(b''.join(parts), kind >> 8 & 31, sum(sizes))
-    raise ValueError('Quantum compression is not supported')
+    if k == 2: return quantum.unpack(parts, sizes, kind >> 8 & 31)
+    raise ValueError('unknown compression')
 
 def table(lens: list[int]) -> tuple[list[int], int]:
     """Lookup table for a canonical prefix code, longest code first bit first: table[next `width` bits] = symbol << 5 | length."""

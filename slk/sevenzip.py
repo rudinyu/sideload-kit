@@ -2,7 +2,7 @@
 against its CRC. PPMd and Deflate64 are reported as not opened."""
 from __future__ import annotations
 import bz2, hashlib, lzma, re, struct, zlib
-from . import aes
+from . import aes, deflate64, ppmd
 
 MAX_AES, MAX_BCJ2 = 30_000_000, 60_000_000           # bytes; both are pure Python
 SIGN = b"7z\xbc\xaf'\x1c"
@@ -112,7 +112,9 @@ def _code(c: dict, ins: list[bytes], size: int, pwd: str | None) -> bytes:
         if len(ins[0]) > MAX_AES: raise ValueError('encrypted and too large to decrypt here')
         a, b = p[0], p[1] if len(p) > 1 else 0; ns, nv = (a >> 7) + (b >> 4), (a >> 6 & 1) + (b & 15); salt, iv = p[2:2 + ns], p[2 + ns:2 + ns + nv]
         return aes.cbc_decrypt(_key(pwd, salt, a & 63), iv.ljust(16, b'\0'), ins[0])[:size]
-    raise ValueError({b'\x03\x04\x01': 'PPMd compression is not supported', b'\x04\x01\x09': 'Deflate64 compression is not supported'}.get(i, f'compression {i.hex()} is not supported'))
+    if i == b'\x03\x04\x01': return ppmd.unpack7(ins[0], p, size)
+    if i == b'\x04\x01\x09': return deflate64.inflate(ins[0], size)
+    raise ValueError(f'compression {i.hex()} is not supported')
 
 _keys: dict = {}
 def _key(pwd: str, salt: bytes, power: int) -> bytes:

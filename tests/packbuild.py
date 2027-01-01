@@ -91,11 +91,16 @@ def canon(ls):
 
 
 # --- cabinets ---
+def _mszip(chunks):
+    prev, packs = b'', []
+    for c in chunks: z = zlib.compressobj(9, zlib.DEFLATED, -15, 9, 0, prev) if prev else zlib.compressobj(9, zlib.DEFLATED, -15); packs.append(b'CK' + z.compress(c) + z.flush()); prev = c
+    return packs
+
 def cab(files, kind=1):
     """kind 0 stored, 1 MSZIP, 0x1003 LZX (64 KB window, coded with plain 9-bit codes)."""
-    body = b''.join(files.values()); ch = [body[i:i + 32768] for i in range(0, len(body), 32768)]; prev, packs = b'', []
-    if kind == 1:
-        for c in ch: z = zlib.compressobj(9, zlib.DEFLATED, -15, 9, 0, prev) if prev else zlib.compressobj(9, zlib.DEFLATED, -15); packs.append(b'CK' + z.compress(c) + z.flush()); prev = c
+    body = b''.join(files.values()); ch = [body[i:i + 32768] for i in range(0, len(body), 32768)]
+    if kind == 1: packs = _mszip(ch)
+    elif kind & 15 == 2: packs = quantum(body, kind >> 8)
     elif kind & 15 == 3: packs = [lzx(body)]; assert len(ch) == 1
     else: packs = ch
     d = b''
@@ -354,3 +359,157 @@ def upx(imports, code, kind, method=2, mark=0x17, wide=8, pointers=(), name=b'UP
     ph = (name + b'!' if len(name) == 3 else name) + struct.pack('<4B5I4B', 13, 36 if wide == 8 else 9, method, 9, zlib.adler32(raw), zlib.adler32(body), len(raw), len(body), len(original), kind, mark if kind > 0x20 else 0, 0, 0)
     h = dos + head([(name + b'0', v1 - 0x1000, 0x1000, 0, 0x400, 0xE0000080), (name + b'1', align(size1, 0x1000), v1, size1, 0x400, 0xE0000040), (b'.rsrc', 0x1000, v2, 0x400, 0x400 + size1, 0xC0000040)], v1, {1: (v2, 20), 2: (v2 + 0x280, 0x90)} | ({0: (v2 + 0x200, 60)} if export else {}), size1)
     return h.ljust(0x3E0, b'\0') + ph + body.ljust(size1, b'\0') + bytes(third), original
+
+
+# --- PPMd, RAR 2, Quantum, Deflate64 ---
+class Wanted:
+    """Drives the decoder's model as an encoder: answers its questions so that it finds the wanted symbol, and hands the intervals to put(start, size, total)."""
+    def __init__(self, model, put): self.m, self.put = model, put
+    def code(self, sym):
+        self.sym, self.seen = sym, set(); c = self.m.min; self.first = True; got = self.m.decode(self); assert got == sym
+    def count(self, total):
+        M = self.m; c = M.min; n = M.h[c >> 1]; self.total = total; s = M.w[c + 4 >> 2]; at = 0; syms = [M.m[s + 6 * i] for i in range(n)]
+        for i, x in enumerate(syms):
+            if x in self.seen: continue
+            if x == self.sym: return at
+            at += M.m[s + 6 * i + 1]
+        self.seen |= set(syms); return at
+    def bit(self, p0):
+        one = self.m.m[self.m.min + 2]; self.total = 1 << 14
+        if one == self.sym: self.put(0, p0, 1 << 14); return 0
+        self.seen.add(one); self.put(p0, (1 << 14) - p0, 1 << 14); return 1
+    def take(self, start, size): self.put(start, size, self.total)
+
+class RarCoder:
+    def __init__(self): self.low, self.r, self.out = 0, 0xFFFFFFFF, bytearray()
+    def put(self, start, size, total):
+        self.r //= total; self.low = self.low + start * self.r & 0xFFFFFFFF; self.r *= size
+        while True:
+            if (self.low ^ self.low + self.r) >= 1 << 24:
+                if self.r >= 0x8000: break
+                self.r = -self.low & 0x7FFF
+            self.out.append(self.low >> 24); self.r = self.r << 8 & 0xFFFFFFFF; self.low = self.low << 8 & 0xFFFFFFFF
+    def end(self): return bytes(self.out) + self.low.to_bytes(4, 'big')
+
+def rar_text(d, order=8, mem=1, esc=2, runs=True):
+    """One PPMd block of a RAR 3 archive, with copies for repeated data, and the mark that the file ends."""
+    from slk.ppmd import Model
+    rc = RarCoder(); m = Model(order, mem << 20); e = Wanted(m, rc.put)
+    i = 0
+    while i < len(d):
+        if runs and i and d[i:i + 20] == d[i - 1:i] * 20: [e.code(x) for x in (esc, 5, 16)]; i += 20
+        elif runs and i >= 16 and len(d) - i >= 40 and d[i:i + 40] == (d[i - 16:i] * 3)[:40]: [e.code(x) for x in (esc, 4, 0, 0, 14, 8)]; i += 40
+        else: e.code(d[i]); d[i] == esc and e.code(1); i += 1
+    e.code(esc); e.code(2); return bytes([0x80 | 32 | 64 | order - 1, mem - 1, esc]) + rc.end()
+
+def rar4_file(name, d, body, ver, method=3, flags=0, whole=None):
+    n = name.encode(); return _h4(0x74, 0x8000 | flags, struct.pack('<IIBIIBBHI', len(body), len(d) if whole is None else whole, 2, zlib.crc32(d), 0, ver, 0x30 + method, len(n), 0x20) + n) + body
+def rar4_wrap(*files, main=0, more=0): return b'Rar!\x1a\x07\0' + _h4(0x73, main, bytes(6)) + b''.join(files) + _h4(0x7B, 0x4000 | more, b'')
+
+def rar4_split(name, d, body, ver, sizes, method=3):
+    """One file over several archives: sizes are the bytes in each but the last."""
+    cuts = [0]; [cuts.append(cuts[-1] + n) for n in sizes]; cuts.append(len(body)); out = []
+    for i in range(len(cuts) - 1):
+        p = body[cuts[i]:cuts[i + 1]]; last = i == len(cuts) - 2; f = rar4_file(name, d if last else p, p, ver, method, (1 if i else 0) | (0 if last else 2), len(d)); out.append(rar4_wrap(f, main=0x11 | (0x100 if not i else 0), more=not last))
+    return out
+
+def rar5_split(name, d, size):
+    """A stored file over several version 5 archives."""
+    v = lambda n: bytes([n & 127 | (128 if n > 127 else 0)]) + (v(n >> 7) if n > 127 else b'')
+    def block(body): h = v(len(body)) + body; return struct.pack('<I', zlib.crc32(h)) + h
+    parts = [d[i:i + size] for i in range(0, len(d), size)]; out = []
+    for i, p in enumerate(parts):
+        last = i == len(parts) - 1; n = name.encode(); fl = 2 | (8 if i else 0) | (0 if last else 16)
+        out.append(b'Rar!\x1a\x07\x01\0' + block(v(1) + v(0) + v(1 | (2 if i else 0)) + (v(i) if i else b'')) + block(v(2) + v(fl) + v(len(p)) + v(4) + v(len(d)) + v(0x20) + struct.pack('<I', zlib.crc32(d if last else p)) + v(0) + v(0) + v(len(n)) + n) + p + block(v(5) + v(0) + v(0 if last else 1)))
+    return out
+
+def cab_split(files, kind, cut, names):
+    """Cabinets (one folder) where the data continues from one to the next. cut: bytes of block data in each but the last."""
+    body = b''.join(files.values()); ch = [body[i:i + 32768] for i in range(0, len(body), 32768)]; sets, cur, room, tails, ends = [], [], cut, [], []
+    for p, c in zip(_mszip(ch) if kind == 1 else ch, ch):
+        while len(sets) < len(names) - 1 and len(p) >= room: cur.append((p[:room], 0)); p = p[room:]; sets.append(cur); cur = []; room = cut; tails.append(len(c))
+        cur.append((p, len(c))); room -= len(p)
+    sets.append(cur); tails.append(0); out = []; ends = [sum(u for s in sets[:i + 1] for _, u in s) for i in range(len(sets))]; assert len(sets) == len(names)
+    for i, s in enumerate(sets):
+        last = i == len(sets) - 1; fl = (1 if i else 0) | (0 if last else 2); es, at = [], 0
+        for n, d in files.items():
+            a, b = at, at + len(d); at = b; before, after = i and a < ends[i - 1] + tails[i - 1], b > ends[i]
+            if b > (ends[i - 1] if i else 0) and a < ends[i] + tails[i]: es.append(struct.pack('<IIHHHH', len(d), a, 0xFFFF if before and after else 0xFFFD if before else 0xFFFE if after else 0, 0, 0, 0x20) + n.encode() + b'\0')
+        link = (names[i - 1].encode() + b'\0d\0' if i else b'') + (names[i + 1].encode() + b'\0d\0' if fl & 2 else b''); first = 36 + len(link) + 8; data = first + sum(map(len, es)); blob = b''.join(struct.pack('<IHH', 0, len(p), u) + p for p, u in s)
+        out.append(struct.pack('<4s5I2B5H', b'MSCF', 0, data + len(blob), 0, first, 0, 3, 1, 1, len(es), fl, 77, i) + link + struct.pack('<IHH', data, len(s), kind) + b''.join(es) + blob)
+    return out
+
+def zip_split(raw, sizes):
+    """A ZIP file cut into .z01, .z02 … .zip, with the directory rewritten the way that archivers do."""
+    raw = bytearray(b'PK\7\x08' + raw); end = raw.rfind(b'PK\5\6'); cuts = [0]; [cuts.append(cuts[-1] + n) for n in sizes]; cuts.append(len(raw)); disk = lambda o: max(i for i, c in enumerate(cuts[:-1]) if c <= o)
+    n, size, at = struct.unpack_from('<H2I', raw, end + 10); at += 4; o = at
+    for _ in range(n):
+        a, b, c = struct.unpack_from('<3H', raw, o + 28); w = struct.unpack_from('<I', raw, o + 42)[0] + 4; struct.pack_into('<H', raw, o + 34, disk(w)); struct.pack_into('<I', raw, o + 42, w - cuts[disk(w)]); o += 46 + a + b + c
+    struct.pack_into('<4H2I', raw, end + 4, disk(end), disk(at), n, n, size, at - cuts[disk(at)]); return [bytes(raw[a:b]) for a, b in zip(cuts, cuts[1:])]
+
+def rar2(d, sound=0):
+    """Compression of RAR 2.0: plain codes of one length; 'sound' channels use the sound mode."""
+    w = Bits().put(2 if sound else 0, 2)
+    if sound: w.put(sound - 1, 2)
+    ls = ([9] * 255 + [9, 9]) * sound if sound else even(298) + even(48) + even(28); need = sorted(set(ls)); small = [0] * 19
+    for v in need: small[v] = 1 if len(need) <= 2 else 3
+    if len(need) == 1: small[0 if need[0] else 1] = 1
+    c = canon(small); [w.put(x, 4) for x in small]; [w.put(*c[x]) for x in ls]
+    if sound:
+        from slk.rar import _Channel
+        ch, near, code = [_Channel() for _ in range(sound)], 0, canon(ls[:257])
+        for i, v in enumerate(d):
+            import copy
+            k = ch[i % sound]; x = copy.deepcopy(k).decode(0, near)[0] - v & 255; w.put(*code[x]); got, near = k.decode(x, near); assert got == v
+    else:
+        lit, dis = canon(ls[:298]), canon(ls[298:346])
+        for kind, b in _runs(d):
+            if kind == 'lit': w.put(*lit[b])
+            else: w.put(*lit[270 + 5]).put(*dis[5]).put(1, 1)
+    return w.bytes() + bytes(8)
+
+def quantum(d, window=16):
+    """Blocks of a cabinet folder."""
+    from slk import quantum as q
+    ms, out = q.models(window), []
+    for i in range(0, len(d), 32768):
+        lo, hi, pend, bits, raws, shifts = 0, 0xFFFF, 0, [], [], 0
+        def sym(m, v):
+            nonlocal lo, hi, pend, shifts
+            j = m.s.index(v) + 1; r, t = hi - lo + 1, m.f[0]; hi = lo + m.f[j - 1] * r // t - 1; lo += m.f[j] * r // t; m.add(j)
+            while True:
+                if (lo ^ hi) & 0x8000:
+                    if not lo & 0x4000 or hi & 0x4000: break
+                    pend += 1; lo &= 0x3FFF; hi |= 0x4000
+                else: b = lo >> 15; bits.extend([b] + [1 - b] * pend); pend = 0
+                lo = lo << 1 & 0xFFFF; hi = hi << 1 & 0xFFFF | 1; shifts += 1
+        def raw(v, n): raws.append((16 + shifts, [v >> n - 1 - x & 1 for x in range(n)]))
+        for n, (kind, b) in enumerate(_runs(d[i:i + 32768])):
+            if kind == 'lit': sym(ms[8], b >> 6); sym(ms[b >> 6], b); continue
+            if n % 2: sym(ms[8], 6); sym(ms[7], 3); sym(ms[6], 5); raw(1, 1)                 # 8 bytes from 8 back, as one copy or as 4 + 4
+            else:
+                for _ in range(2): sym(ms[8], 5); sym(ms[5], 5); raw(1, 1)
+        bits += [1] + [0] * (pend + 40); full = []; at = 0
+        for p, r in raws: full += bits[at:p] + r; at = p
+        full += bits[at:]; full += [0] * (-len(full) % 16); out.append(int(''.join(map(str, full)), 2).to_bytes(len(full) // 8, 'big'))
+    return out
+
+def deflate64(d, fixed=True):
+    """Fixed codes, with copies longer and farther than plain Deflate can express."""
+    out, acc, n = bytearray(), 0, 0
+    def put(v, k):
+        nonlocal acc, n
+        acc |= v << n; n += k
+        while n >= 8: out.append(acc & 255); acc >>= 8; n -= 8
+    rev = lambda v, k: int(f'{v:0{k}b}'[::-1], 2)
+    def lit(s): put(*((rev(48 + s, 8), 8) if s < 144 else (rev(400 + s - 144, 9), 9) if s < 256 else (rev(s - 256, 7), 7) if s < 280 else (rev(192 + s - 280, 8), 8)))
+    put(1, 1); put(1, 2); i = 0
+    while i < len(d):
+        n0 = 0
+        if i >= 60000:
+            while n0 < 65538 and i + n0 < len(d) and d[i + n0] == d[i + n0 - 60000]: n0 += 1
+        if n0 >= 10: lit(285); put(n0 - 3, 16); put(rev(30, 5), 5); put(60000 - 49153, 14); i += n0
+        else: lit(d[i]); i += 1
+    lit(256)
+    if n: put(0, 8 - n)
+    return bytes(out)

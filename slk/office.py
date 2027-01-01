@@ -99,8 +99,8 @@ _ATTR = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
 def analyze_ooxml(raw: bytes) -> dict:
     """docx, xlsx, pptx and their macro and template forms. XML is searched, not parsed, so entity tricks do nothing."""
     res = _new()
-    try: z = zipfile.ZipFile(io.BytesIO(raw))
-    except (zipfile.BadZipFile, ValueError, OSError) as ex: _say(res, f'NOT OPENED: damaged document ({ex})', '', 'file offset 0x0'); return res
+    try: z = archive.open_zip(raw)
+    except ValueError as ex: _say(res, f'NOT OPENED: damaged document ({ex})', '', 'file offset 0x0'); return res
     left = archive.MAX_ALL // 2
     for i in z.infolist()[:5000]:
         n, low, at = i.filename, i.filename.lower(), f'{i.filename} at file offset {i.header_offset:#x}'

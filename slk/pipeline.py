@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, capability, chm, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx, vdisk
+from . import archive, capability, chm, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx, vdisk, volumes
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
@@ -155,21 +155,39 @@ def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False,
     paths = [case_dir] if isinstance(case_dir, str) else list(case_dir)
     res = dict(case=case_name(paths), case_dir=', '.join(paths), out_dir=out_dir,
                files=[], pe_analysis=[], docs=[], families=[], derived=[])
+    todo = []
     for path in case_files(paths):
-        progress(os.path.basename(path))
-        r = triage.triage_file(path)
-        r['path'] = path
-        _take(res, r, path, out_dir, emu_strings, names, progress, 0)
+        r = triage.triage_file(path); r['path'] = path; todo.append((r, path))
+    _mark_sets(todo)
+    for r, path in todo:
+        progress(r['file']); _take(res, r, path, out_dir, emu_strings, names, progress, 0)
     suspicion.assess(res)
     return res
+
+def _mark_sets(files: list[tuple[dict, str]]) -> None:
+    """Find archives split over several of these files ([(record, path)]). The leading record gets 'set', the others 'part_of'."""
+    heads = []
+    for r, p in files:
+        try:
+            with open(p, 'rb') as f: head = f.read(64)
+        except OSError: head = b''                          # said when the file is analysed
+        heads.append((r['file'], r.get('format') or '', head))
+    for g in volumes.groups(heads):
+        lead = files[g['lead']][0]; lead['set'] = dict(g, parts=[(files[i][0]['file'], files[i][1]) for i in g['parts']])
+        lead['flags'].append(f'first of {len(g["parts"])} files that belong together (split archive)' if g['kind'] != 'zip' else f'last of {len(g["parts"])} files that belong together (split archive)')
+        for i in g['parts']:
+            if i != g['lead']: files[i][0]['part_of'] = lead['file']; files[i][0]['flags'].append(f'part of a split archive; read together with {lead["file"]}')
 
 def _take(res: dict, r: dict, path: str, out: str, emu_strings: bool, names: set, progress, depth: int) -> None:
     """Record one file, analyse it, then do the same for every file it holds (at most MAX_DEPTH containers deep)."""
     res['files'].append(r)
     try:
-        if r.get('format') == filetype.ISO: inside = _extract_iso(res, r, path, out)
+        if r.get('part_of'): return
+        if r.get('set'): inside = _analyze_doc(res, r, path, out)
+        elif r.get('format') == filetype.ISO: inside = _extract_iso(res, r, path, out)
         else: inside = _analyze_file(res, r, path, out, emu_strings, names) or []
         if inside: r['contains'] = [er['sha256'] for er, _, _ in inside]
+        _mark_sets([(er, epath) for er, epath, _ in inside])
         for er, epath, eout in inside:
             if depth >= MAX_DEPTH or len(res['files']) >= MAX_FILES:
                 r['flags'].append('NOT OPENED: too many files or containers inside each other; some files were not analysed'); break
@@ -196,7 +214,7 @@ def _save_children(res: dict, r: dict, children: list[dict], out: str) -> list[t
         taken.add(disk.lower()); p = os.path.join(d, 'files', disk)
         with open(p, 'wb') as f: f.write(c['data'])
         er = triage.triage_file(p, c['name'].rsplit('/', 1)[-1])
-        er.update(file=c['name'], origin=f'{r["file"]}:{c["offset"]:#x}', path=p, extracted_path=p, note=c.get('note', ''))
+        er.update(file=c['name'], origin=f'{c.get("volume") or r["file"]}:{c["offset"]:#x}', path=p, extracted_path=p, note=c.get('note', ''))
         got.append((er, p, d))
     return got
 
@@ -227,9 +245,11 @@ def _extract_iso(res: dict, r: dict, path: str, out_dir: str) -> list[tuple[dict
 def _analyze_doc(res: dict, r: dict, path: str, out: str) -> list[tuple[dict, str, str]]:
     """Scripts and documents: indicators and behaviour into res['docs'], a readable version of hidden text into out/decoded/.
     Returns the files found inside, like _extract_iso."""
-    with open(path, 'rb') as f: raw = f.read()
-    a = READERS[r['format']](raw) if r['format'] in READERS else script_x.analyze(raw, r['format'])
-    doc = dict(file=r['file'], origin=r.get('origin'), sha256=r['sha256'], format=r['format'], iocs=a['iocs'], findings=a['findings'])
+    if s := r.pop('set', None): a = volumes.analyze(s['kind'], s['name'].rsplit('/', 1)[-1], [(n.rsplit('/', 1)[-1], open(p, 'rb').read()) for n, p in s['parts']], s['missing'])
+    else:
+        with open(path, 'rb') as f: raw = f.read()
+        a = READERS[r['format']](raw) if r['format'] in READERS else script_x.analyze(raw, r['format'])
+    doc = dict(file=r['file'], origin=r.get('origin'), sha256=r['sha256'], format='split archive' if s else r['format'], iocs=a['iocs'], findings=a['findings'])
     if a['text']:
         d = os.path.join(res['out_dir'], 'decoded'); os.makedirs(d, exist_ok=True)
         doc['decoded'] = os.path.join(d, f'{iso9660.safe_name(r["file"].rsplit("/", 1)[-1])}_{r["sha256"][:8]}.txt')

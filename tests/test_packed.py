@@ -44,17 +44,17 @@ def test_7z_locked():
 def test_7z_damage_is_reported():
     raw = p.sevenz(FILES); assert any('NOT OPENED' in w for w in what(archive.analyze_7z(raw[:200])))
     bad = bytearray(raw); bad[60] ^= 1; a = archive.analyze_7z(bytes(bad)); assert not a['children'] and any('NOT OPENED' in w for w in what(a))
-    a = archive.analyze_7z(p.sevenz(FILES, coders=_zip_coder(b'\x03\x04\x01', len(BODY)), packs=[BODY])); assert any('PPMd' in w for w in what(a))
+    a = archive.analyze_7z(p.sevenz(FILES, coders=_zip_coder(b'\x03\x04\x01', len(BODY)), packs=[BODY])); assert not a['children'] and any('NOT OPENED' in w for w in what(a))
 
 
-@pytest.mark.parametrize('kind', [0, 1, 0x1003])
+@pytest.mark.parametrize('kind', [0, 1, 0x1003, 0x1002, 0x1502])
 def test_cab(kind):
     fs = dict(FILES, big=b'0123456789' * 9000) if kind != 0x1003 else FILES
     a = archive.analyze_cab(p.cab(fs, kind)); assert files(a) == fs and not a['findings']
 
 def test_cab_damage_is_reported():
     raw = bytearray(p.cab(FILES)); raw[-5] ^= 1; a = archive.analyze_cab(bytes(raw)); assert not a['children'] and any('checksum' in w for w in what(a))
-    raw = p.cab(FILES, 2); assert any('Quantum' in w for w in what(archive.analyze_cab(raw)))
+    raw = p.cab(FILES, 5); assert any('unknown compression' in w for w in what(archive.analyze_cab(raw)))
 
 
 @pytest.mark.parametrize('make,args', [(p.rar5, {}), (p.rar5, dict(method=0)), (p.rar5, dict(calls=True)), (p.rar5, dict(pwd='infected')), (p.rar5, dict(pwd='infected', hide=True)), (p.rar5, dict(pwd='infected', method=0)),

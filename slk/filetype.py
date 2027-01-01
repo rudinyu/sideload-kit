@@ -49,7 +49,7 @@ def _disk(raw: bytes) -> bool:
 def identify(raw: bytes, name: str = '') -> str:
     """Format name; DATA when nothing fits. Bytes win over the name, except to tell one kind of text from another."""
     ext = os.path.splitext(name.lower().rstrip('_'))[1]
-    if raw[:4] in (b'PK\3\4', b'PK\5\6'):
+    if raw[:4] in (b'PK\3\4', b'PK\5\6') or raw[:8] in (b'PK\7\x08PK\3\4', b'PK00PK\3\4'):       # the last two: split, or meant to be
         if b'[Content_Types].xml' in raw[:4096] or b'[Content_Types].xml' in raw[-65536:]: return OOXML
         return 'Android app' if b'AndroidManifest.xml' in raw[-65536:] else 'Java archive' if b'META-INF/MANIFEST.MF' in raw[-65536:] and ext in ('.jar', '.war') else ZIP
     for m, f in _MAGIC:
