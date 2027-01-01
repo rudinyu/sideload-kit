@@ -13,12 +13,12 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, capability, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx
+from . import archive, capability, chm, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
 READERS = {filetype.LNK: lnk.analyze, filetype.ZIP: archive.analyze, filetype.OLE: office.analyze_ole, filetype.OOXML: office.analyze_ooxml, filetype.RTF: office.analyze_rtf, filetype.PDF: pdf.analyze,
-           filetype.SEVENZIP: archive.analyze_7z, filetype.CAB: archive.analyze_cab, filetype.RAR: archive.analyze_rar, filetype.MSI: msi.analyze, filetype.ONENOTE: onenote.analyze, filetype.JAR: archive.analyze, filetype.APK: archive.analyze,
+           filetype.SEVENZIP: archive.analyze_7z, filetype.CAB: archive.analyze_cab, filetype.RAR: archive.analyze_rar, filetype.MSI: msi.analyze, filetype.ONENOTE: onenote.analyze, filetype.CHM: chm.analyze, filetype.JAR: archive.analyze, filetype.APK: archive.analyze,
            filetype.TAR: archive.analyze_tar, **dict.fromkeys((filetype.GZIP, filetype.XZ, filetype.BZIP2), archive.analyze_single)}
 
 # --- IOC patterns -------------------------------------------------------------------------

@@ -6,7 +6,7 @@ script's own arithmetic stays hidden. Every result has the file offset of the pl
 """
 from __future__ import annotations
 import base64, binascii, bisect, re, zlib
-from . import filetype as ft
+from . import encoded, filetype as ft
 
 MAX_TEXT, MAX_DEPTH, MAX_BLOBS = 4_000_000, 3, 60
 STRONG, MEDIUM, WEAK = 'strong', 'medium', 'weak'
@@ -66,6 +66,15 @@ def _replace(m):
     a, b = (m[2], m[3]) if m[2] else (m[4], m[5])
     b = '' if b[0] == '[' else b[1:-1]
     return m[1][0] + m[1][1:-1].replace(a[1:-1], b) + m[1][0] if len(a) > 2 else None
+
+def _encoded(text: str) -> tuple[Layer, list]:
+    """The text with blocks of the Script Encoder made readable, and those blocks."""
+    bs = encoded.blocks(text) if '#@~^' in text else []; out, segs, n, last = [], [], 0, 0
+    for a, b, s, at, _ in bs:
+        if a > last: segs.append((n, last, 1)); out.append(text[last:a]); n += a - last
+        segs += [(n + k, p, 1) for k, p in at if k < len(s)]; out.append(s); n += len(s); last = b
+    if last < len(text): segs.append((n, last, 1)); out.append(text[last:])
+    return (Layer(''.join(out), segs or None), bs) if bs else (Layer(text), [])
 
 def unfold(layer: Layer, fmt: str) -> tuple[Layer, int, int]:
     """Undo text tricks until nothing changes (at most 6 rounds). Returns the result, how many places were rewritten, and how
@@ -151,8 +160,8 @@ def analyze(raw: bytes, fmt: str, base: int = 0, depth: int = 0, where: str = 'f
     if not d: return res
     text, width, start = d
     if len(text) > MAX_TEXT: res['findings'].append(dict(what=f'only the first {MAX_TEXT} characters were examined', strength='', where=f'{where} {base + MAX_TEXT * width:#x}', seen='')); text = text[:MAX_TEXT]
-    web = fmt in _WEB_ONLY and not _WSH.search(text)
-    src = Layer(text); layer, folds, odd = (src, 0, 0) if web and len(text) > 200_000 else unfold(src, fmt)
+    src, coded = _encoded(text); web = fmt in _WEB_ONLY and not _WSH.search(src.text)
+    layer, folds, odd = (src, 0, 0) if web and len(text) > 200_000 else unfold(src, fmt)
     web = web and not _WSH.search(layer.text)
     off = lambda p: base + (start + layer.at(p) * width if depth == 0 or width > 1 or start else layer.at(p))
     seen = set()
@@ -161,6 +170,7 @@ def analyze(raw: bytes, fmt: str, base: int = 0, depth: int = 0, where: str = 'f
         m = pat.search(layer.text)
         if m and what not in seen: seen.add(what); res['findings'].append(dict(what=what, strength=lvl, where=f'{where} {off(m.start()):#x}', seen=_short(m[0])))
     if 'downloads something and runs it' in seen: res['findings'] = [f for f in res['findings'] if f['what'] != 'downloads something']
+    if coded: folds += 1; res['findings'].append(dict(what='stored with the Script Encoder, which hides the source', strength=MEDIUM, where=f'{where} {off(0) if coded[0][0] == 0 else base + start + coded[0][0] * width:#x}', seen='' if all(b[4] for b in coded) else 'checksum is wrong: damaged or cut short'))
     smuggle = _SMUGGLE.search(layer.text) if fmt in _WEB_ONLY else None
     res['iocs'] = [dict(i, offset=off(i['pos'])) for i in _indicators(layer, text, fmt, iocs_in)]
     for i in res['iocs']: del i['pos']

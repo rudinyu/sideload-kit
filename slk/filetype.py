@@ -5,7 +5,7 @@ pretends to be something else. Nothing is opened or unpacked here.
 """
 from __future__ import annotations
 import os, re
-from . import iso9660
+from . import encoded, iso9660
 
 SEVENZIP, RAR, CAB, GZIP, XZ, BZIP2, TAR, ONENOTE, MSI, JAR, APK = ('7-Zip archive', 'RAR archive', 'CAB archive', 'gzip archive', 'xz archive', 'bzip2 archive', 'tar archive', 'OneNote document', 'Windows installer (MSI)',
                                                                    'Java archive', 'Android app')
@@ -14,12 +14,13 @@ PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE = ('PowerShell script', 'VBScript
                                                   'registry file', 'internet shortcut')
 PY, SH, TEXT, DATA = 'Python script', 'shell script', 'text', 'data'
 SCRIPTS = (PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE, PY, SH)
-UNOPENED = ('compiled help (CHM)', 'virtual disk (VHD)', 'virtual disk (VHDX)', 'encoded script (VBE/JSE)')      # recognised, but slk does not look inside
+CHM = 'compiled help (CHM)'
+UNOPENED = ('virtual disk (VHD)', 'virtual disk (VHDX)')      # recognised, but slk does not look inside
 _MAGIC = [(b'MZ', PE), (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', OLE), (b'L\0\0\0\x01\x14\x02\0', LNK), (b'{\\rt', RTF), (b"7z\xbc\xaf'\x1c", '7-Zip archive'), (b'Rar!\x1a\x07', 'RAR archive'),
           (b'MSCF\0\0\0\0', 'CAB archive'), (b'\x1f\x8b\x08', 'gzip archive'), (b'\xfd7zXZ\0', 'xz archive'), (b'BZh', 'bzip2 archive'), (b'ITSF', 'compiled help (CHM)'), (b'conectix', 'virtual disk (VHD)'), (b'vhdxfile', 'virtual disk (VHDX)'),
-          (bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3'), 'OneNote document'), (b'#@~^', 'encoded script (VBE/JSE)'), (b'\x7fELF', 'Linux program (ELF)'),
+          (bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3'), 'OneNote document'), (b'\x7fELF', 'Linux program (ELF)'),
           (b'\xcf\xfa\xed\xfe', 'macOS program (Mach-O)'), (b'\xca\xfe\xba\xbe', 'macOS program or Java class'), (b'\x89PNG\r\n', 'PNG image'), (b'\xff\xd8\xff', 'JPEG image'), (b'GIF8', 'GIF image')]
-_EXT = {'.ps1': PS, '.psm1': PS, '.psd1': PS, '.vbs': VBS, '.vba': VBS, '.bas': VBS, '.js': JS, '.mjs': JS, '.cjs': JS, '.bat': BAT, '.cmd': BAT, '.hta': HTA, '.htm': HTML, '.html': HTML, '.xhtml': HTML, '.svg': HTML,
+_EXT = {'.ps1': PS, '.psm1': PS, '.psd1': PS, '.vbs': VBS, '.vbe': VBS, '.jse': JS, '.vba': VBS, '.bas': VBS, '.js': JS, '.mjs': JS, '.cjs': JS, '.bat': BAT, '.cmd': BAT, '.hta': HTA, '.htm': HTML, '.html': HTML, '.xhtml': HTML, '.svg': HTML,
         '.wsf': WSF, '.sct': WSF, '.wsc': WSF, '.reg': REG, '.url': URLFILE, '.py': PY, '.pyw': PY, '.sh': SH, '.command': SH, '.css': TEXT, '.json': TEXT, '.md': TEXT, '.map': TEXT}
 _LOOKS = [(re.compile(p, re.I | re.M), f) for p, f in (                          # only when the extension says nothing
     (r'\A\s*<hta:|<hta:application', HTA), (r'\A\s*(?:<\?xml[^>]*>\s*)?<(?:job|package|scriptlet|component)\b', WSF), (r'\A\s*(?:<!doctype html|<html|<svg|<script)', HTML),
@@ -53,7 +54,9 @@ def identify(raw: bytes, name: str = '') -> str:
     t = decode(raw)
     if not t: return DATA
     if ext in _EXT: return _EXT[ext]
-    return next((f for p, f in _LOOKS if p.search(t[0][:20000])), TEXT)
+    head = t[0][:20000]; coded = '#@~^' in head[:200]
+    if coded and re.match(r'\s*#@~\^', head): return JS if re.search(r'new ActiveXObject|\bvar\s+\w+\s*=|\bfunction\s*\w*\s*\([^)]*\)\s*\{', ''.join(b[2] for b in encoded.blocks(head))) else VBS
+    return next((f for p, f in _LOOKS if p.search(head)), TEXT)
 
 _NAMES = {PE: {'.exe', '.dll', '.sys', '.scr', '.com', '.ocx', '.cpl', '.pif', '.mui', '.drv', '.efi', '.node', '.pyd', '.xll', '.tsp', '.ax', '.acm', '.winmd', '.exe_', '.dll_', '.pe_'}, LNK: {'.lnk'}, PDF: {'.pdf', '.ai', '.fdf'}}
 _LURE = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.rtf', '.csv', '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.mp3', '.mp4', '.htm', '.html', '.zip'}

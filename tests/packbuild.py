@@ -105,17 +105,18 @@ def cab(files, kind=1):
     start = 36 + 8 + len(ent); return b'MSCF' + struct.pack('<5I', 0, start + len(d), 0, 44, 0) + struct.pack('<BBHHHHH', 3, 1, 1, len(files), 0, 1, 0) + struct.pack('<IHH', start, len(ch), kind) + ent + d
 
 
-def lzx(body):
-    """One verbatim block: literals, plus a copy whenever the last 8 bytes repeat 8 bytes back. The call translation is on."""
+def lzx(body, size=12_000_000):
+    """One verbatim block: literals, plus a copy whenever the last 8 bytes repeat 8 bytes back. The call translation is on unless size is 0."""
     from slk.cab import _BASE, _EXTRA
-    data = bytearray(body); size = 12_000_000
-    i = data.find(b'\xe8')
+    data = bytearray(body)
+    i = data.find(b'\xe8') if size else -1
     while 0 <= i < len(data) - 10:
         a, = struct.unpack_from('<i', data, i + 1)
         if -i <= a < size - i: struct.pack_into('<i', data, i + 1, a + i)
         elif size - i <= a < size: struct.pack_into('<i', data, i + 1, a - size)
         i = data.find(b'\xe8', i + 5)
-    w = Bits().put(1, 1).put(size >> 16, 16).put(size & 0xFFFF, 16).put(1, 3).put(len(data), 24); nmain = 256 + 32 * 8
+    w = Bits().put(1, 1).put(size >> 16, 16).put(size & 0xFFFF, 16) if size else Bits().put(0, 1)
+    w.put(1, 3).put(len(data), 24); nmain = 256 + 32 * 8
     main = canon([9] * nmain)
     for ls in ([9] * 256, [9] * (nmain - 256), even(249)):                     # lengths, each coded as 17 - length (the previous length is 0)
         small = [1 if s in (17 - ls[0], 17 - ls[-1] if ls[0] != ls[-1] else 0) else 0 for s in range(20)]; c = canon(small)
@@ -127,6 +128,44 @@ def lzx(body):
             f = 8 + 2; s = next(k for k in range(3, 32) if _BASE[k] <= f < _BASE[k + 1]); w.put(*main[256 + s * 8 + 6]).put(f - _BASE[s], _EXTRA[s]); i += 8
         else: w.put(*main[data[i]]); i += 1
     b = w.bytes(); b += b'\0' * (len(b) % 2); return bytes(x for k in range(0, len(b), 2) for x in (b[k + 1], b[k]))
+
+
+# --- compiled help ---
+def chm(files, stored=()):
+    """One LZX frame per reset interval. stored: names kept in the uncompressed section."""
+    def enc(v):
+        out = [v & 127]
+        while v := v >> 7: out.append(v & 127 | 128)
+        return bytes(out[::-1])
+    body = b''.join(d for n, d in files.items() if n not in stored); parts = [lzx(body[i:i + 32768], 0) for i in range(0, len(body), 32768)]; content = b''.join(parts); starts = [sum(map(len, parts[:i])) for i in range(len(parts))]
+    reset = struct.pack('<4I3Q', 2, len(parts), 8, 40, len(body), len(content), 32768) + struct.pack(f'<{len(parts)}Q', *starts); S = '::DataSpace/Storage/MSCompressed/'
+    plain = {**{n: files[n] for n in stored}, S + 'ControlData': struct.pack('<I4s6I', 6, b'LZXC', 2, 1, 2, 1, 0, 0)[:28], S + 'Transform/{7FC28940-9D31-11D0-9B27-00A0C91E9C7C}/InstanceData/ResetTable': reset, S + 'Content': content}
+    ents, at = [('/', 0, 0, 0)], 0
+    for n, d in plain.items(): ents.append((n, 0, at, len(d))); at += len(d)
+    at = 0
+    for n, d in files.items():
+        if n not in stored: ents.append((n, 1, at, len(d))); at += len(d)
+    chunks, cur, num = [], b'', 0
+    for n, s, o, k in sorted(ents, key=lambda e: e[0].lower()):
+        e = enc(len(n.encode())) + n.encode() + enc(s) + enc(o) + enc(k)
+        if len(cur) + len(e) > 4096 - 20 - 8: chunks.append((cur, num)); cur, num = b'', 0
+        cur += e; num += 1
+    chunks.append((cur, num)); N = len(chunks); none = 0xFFFFFFFF
+    d = b''.join(b'PMGL' + struct.pack('<4I', 4096 - 20 - len(c), 0, i - 1 if i else none, i + 1 if i + 1 < N else none) + c.ljust(4096 - 22, b'\0') + struct.pack('<H', k) for i, (c, k) in enumerate(chunks)); depth, root = 1, none
+    if N > 1:                                                     # an index chunk, needed by other readers only
+        ix = b''.join(c[:1 + c[0]] + enc(i) for i, (c, _) in enumerate(chunks)); d += b'PMGI' + struct.pack('<I', 4096 - 8 - len(ix)) + ix.ljust(4096 - 10, b'\0') + struct.pack('<H', N); depth, root = 2, N
+    guid = bytes.fromhex('6a92025d2e21d0119df900a0c922e6ec'); itsp = b'ITSP' + struct.pack('<12I', 1, 84, 10, 4096, 2, depth, root, 0, N - 1, none, len(d) // 4096, 0x409) + guid + struct.pack('<4I', 84, none, none, none); dirs = itsp + d
+    head = 0x60; base = head + 24 + len(dirs); blob = b''.join(plain.values())
+    return b'ITSF' + struct.pack('<5I', 3, head, 1, 0x12345678, 0x409) + bytes.fromhex('10fd017caa7bd0119e0c00a0c922e6ec') + bytes.fromhex('11fd017caa7bd0119e0c00a0c922e6ec') + struct.pack('<5Q', head, 24, head + 24, len(dirs), base) + struct.pack('<IIQII', 0x1FE, 0, base + len(blob), 0, 0) + dirs + blob
+
+
+def encode(text):
+    """What the Script Encoder writes."""
+    import base64
+    from slk.encoded import ESCAPES, OUT, PICK
+    esc = {v: '@' + k for k, v in ESCAPES.items()}; num = lambda v: base64.b64encode(struct.pack('<I', v & 0xFFFFFFFF)).decode()
+    s = ''.join(esc[c] if c in esc else chr(OUT[(0 if c == '\t' else ord(c) - 31) * 3 + PICK[i & 63]]) if c == '\t' or 32 <= ord(c) < 128 else c for i, c in enumerate(text))
+    return '#@~^' + num(len(s)) + s + num(sum(map(ord, text))) + '^#~@'
 
 
 # --- RAR ---
