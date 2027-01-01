@@ -31,7 +31,7 @@ _TEXT = (                                                    # traces in text; A
     ('deletes backup copies', 'strong', r'vssadmin(?:\.exe)?\s+delete\s+shadows|wmic(?:\.exe)?\s+shadowcopy\s+delete|recoveryenabled\s+no'),
     ('switches off malware protection', 'strong', r'DisableRealtimeMonitoring|Add-MpPreference\s+-Exclusion|amsiInitFailed'),
     ('knows the script check of malware protection (AMSI)', 'medium', r'AmsiScanBuffer|AmsiScanString'),
-    ('runs hidden PowerShell', 'strong', r'powershell(?:\.exe)?\s[^\0]{0,80}-(?:enc\w*|e|ec|w(?:indowstyle)?\s+hidden)\s'))
+    ('runs hidden PowerShell', 'strong', r'powershell(?:\.exe)?\s[^\0\r\n]{0,80}-(?:enc\w*|e|ec|w(?:indowstyle)?\s+hidden)\s'))
 _WANTED = frozenset().union(*(g for _, _, gs in RULES for g in gs))
 _NAMES_RE = re.compile(rb'(?<![A-Za-z0-9_])((?:Nt|Zw)?(?:' + b'|'.join(sorted((n.removeprefix('Nt').encode() for n in _WANTED), key=len, reverse=True)) + rb')[AW]?)\0')
 _TEXT_RE = [(w, s, re.compile(p.encode(), re.I)) for w, s, p in _TEXT]

@@ -141,7 +141,7 @@ that matches harmless programs).
 
 | Need | Use |
 |---|---|
-| Look for the malware on this computer | `slk scan out/CASE PATH`; status 0 nothing, 1 found, 2 not all was read. It changes nothing |
+| Look for the malware on this computer | `slk scan out/CASE PATH`; status 0 nothing, 1 found, 2 not all was read. It changes nothing. `--inside` also opens archives and documents: use it for macros and `_inside` rules |
 | YARA, ClamAV, EDR | `scan.yar`, `clamav.hsb`, `sha256.txt` |
 | Firewall, DNS filter, Suricata | `block-ip.txt`, `block-domain.txt`, `block-url.txt`, `suricata.rules` |
 | One set for several cases | `slk feed out/CASE1 out/CASE2 -o feed` |

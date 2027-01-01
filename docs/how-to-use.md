@@ -130,7 +130,10 @@ An empty result does not mean the file is safe. It can be a family `slk` does no
 
 ```bash
 slk scan out/case1 /path/to/check
+slk scan --inside out/case1 /path/to/check
 ```
+
+`--inside` also opens archives and documents. It is slower, but Office macros and scripts in ZIP files can only be found this way.
 
 `FOUND` lines name the file and the rule that matched. ClamAV and YARA can use the same rules:
 
@@ -145,7 +148,7 @@ yara -r out/case1/detect/scan.yar /path/to/check
 |---|---|
 | `block-ip.txt`, `block-domain.txt`, `block-url.txt` | Firewall lists, for example a Palo Alto External Dynamic List, a FortiGate threat feed or an OPNsense alias; the domain list also suits DNS filters |
 | `suricata.rules` | Alerts for the same addresses in Suricata. They warn; they do not block |
-| `scan.yar` | YARA rules for the malware and its variants |
+| `scan.yar` | YARA rules for the malware and its variants, also for scripts, macros and shortcuts. Rules ending in `_inside` need `slk scan --inside` |
 | `clamav.hsb`, `sha256.txt` | Hashes of the exact files, for ClamAV, antivirus and EDR products |
 | `held-back.csv` | What was found but not listed, with the reason |
 
@@ -161,8 +164,8 @@ slk feed out/case1 out/case2 -o feed --allow allow.txt
   and plain text addresses are held back. A real C2 address can be among them: check it, then add it to your firewall yourself.
 - **Alert first, block later.** Use the rules in report-only mode for a few days before you let a product delete files or cut connections.
 - **Addresses change owners.** Remove IP addresses after a few months unless you still see them in use.
-- **This does not replace antivirus.** The rules find the cases you analysed and close variants, nothing else. They do not look inside
-  ZIP files, and `slk scan` does not open disk images.
+- **This does not replace antivirus.** The rules find the cases you analysed and close variants, nothing else. Without `--inside`
+  they do not look inside ZIP files, and `slk scan` never opens disk images.
 
 ## 5. Let an AI do the follow-up (optional)
 

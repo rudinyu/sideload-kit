@@ -2,7 +2,7 @@
 
 Static-analysis + minimal-emulation toolkit for Windows malware samples. Strongest on **DLL side-loading chains**
 (signed host EXE → trojanized/fake DLL → encrypted payload container); it also reads the files that deliver them:
-scripts, shortcuts, ZIP archives, Office documents, PDFs.
+scripts, shortcuts, archives, installers, Office and OneNote documents, PDFs.
 Nothing is ever executed natively: samples are parsed with `pefile`, disassembled
 with `capstone`, and only the *decryption / unpacking* routines are run inside
 `unicorn` with every API served by Python. An unhandled API stops emulation.
@@ -68,7 +68,8 @@ without running them. Other packers (VMProtect, Themida, ...) cannot be undone t
 
 **How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and
 stands at the top of `slk/suspicion.py`. `nothing found` is not "safe". Measured on files shipped with ordinary software: of 4,366 scripts
-and documents and 1,948 Windows programs, none was rated high; 125 were medium, mostly Excel add-ins with macros and PDF forms with scripts. The script and document
+and documents and 1,948 Windows programs, none was rated high; 125 were medium, mostly Excel add-ins with macros and PDF forms with scripts
+(version 0.11; repeated in 0.12 on 1,100 files, 300 of them .NET: none high). The script and document
 readers were tested on self-made files only, because no real malicious ones were at hand: how many they miss is unknown.
 
 ## Scan and block
@@ -76,6 +77,7 @@ readers were tested on self-made files only, because no real malicious ones were
 `block-domain.txt`, `block-url.txt`, `suricata.rules`. How to use each: [step 4 of the guide](docs/how-to-use.md#4-scan-for-it-and-block-it).
 ```
 slk scan out/case1 /path/to/check              # needs no scanner; reads only. Exit status: 0 nothing, 1 found, 2 not all was read
+slk scan --inside out/case1 /path/to/check     # also opens archives and documents; slower
 slk feed out/case1 out/case2 -o feed           # one folder for several cases; --allow FILE leaves entries out
 ```
 * **Holds back by default**: a value is listed only if its origin ties it to the attacker (decrypted config, string built on the stack
@@ -84,9 +86,14 @@ slk feed out/case1 out/case2 -o feed           # one folder for several cases; -
 * **Values are untrusted**: each one must parse as a domain, IPv4 address or URL before it is written, so a sample cannot add lines or rules.
 * **Rules cover variants**: API-hash loops, export name template, unpacking stub, and two or more of PDB path, C2 code (addresses masked) and config
   strings. Every rule must match its own sample or it is not written.
+* **Scripts, macros and shortcuts** rated high get rules from what the author wrote: lines with names of their own, the macro project's identity, the
+  computer that made the shortcut. Addresses, encoded data and words that ordinary scripts share are left out. Names that look random make no rule.
+  `_inside` rules need text that is packed in the file: use `slk scan --inside`; YARA alone does not see it.
 * **Tested** with YARA 4.5, ClamAV 1.5.5 and Suricata 8.0.9. On 19,759 clean Windows programs (CrossOver, .NET, Office parts) the rules
   from the two cases above matched none; rules from one Rainmeter build found the loader and container of another. The block lists follow the
-  vendors' documented formats but were not loaded into a real firewall.
+  vendors' documented formats but were not loaded into a real firewall. The script and document rules are newer: 404 made from ordinary files were
+  compared with 34,492 ordinary files, and matched another product 357 times, mostly copies of the same component. They were not run in YARA or
+  ClamAV, and no real malicious script was available for testing.
 
 ## Use it from any AI agent
 The repo ships a guide that teaches an AI agent to run `slk`, follow up on the results, and report what is
@@ -131,7 +138,8 @@ slk/authenticode.py   M2  Authenticode hash recompute vs. declared digest (valid
 slk/der.py            M2  minimal DER walker: pulls digest + algorithm out of SpcIndirectDataContent
 slk/apihash.py        M3  pluggable hash algos (fnv1a_lower, ror13, djb2, crc32...), seed/cmp scanner,
                           cached resolve() (one hash table per algo+seed+dictionary)
-slk/capability.py     M3  what a program can do, from functions that only mean something together; packer, .NET
+slk/capability.py     M3  what a program can do, from functions that only mean something together; packer
+slk/dotnet.py         M3  .NET programs: calls, hidden texts, resources, from metadata and instructions
 slk/strings_x.py      M4  single-byte XOR brute force; per-function Unicorn stack-string recovery
 slk/script_x.py       M4  addresses and behaviour in script source; undoes text tricks, evaluates nothing
 slk/crypto_id.py      M5  constants + rotate statistics → "ChaCha variant 16/11/8/5" style hints
@@ -139,7 +147,11 @@ slk/emu.py            M6  Emu(mode='x64'|'x86'): run_function()/run_until(), bui
 slk/carve.py          M7  entropy, embedded-PE carving, plaintext scoring
 slk/container.py      M7  guess an unknown container's structure (XOR'd length table, stub, ISO)
 slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extract files without mounting
-slk/archive.py        M7  ZIP, with limits on size, number and depth
+slk/archive.py        M7  archives of every kind, with limits on size, number and depth
+slk/sevenzip.py, rar.py, cab.py, aes.py   M7  the 7-Zip, RAR and cabinet formats and their encryption
+slk/msi.py            M7  installers: actions, scripts, files
+slk/onenote.py        M7  files attached to OneNote pages
+slk/upx.py            M7  restores programs packed with UPX, without running them
 slk/lnk.py            M7  shortcuts: target, arguments, attached data
 slk/ole.py            M7  OLE compound files and the VBA source in them
 slk/office.py         M7  Office and RTF documents
@@ -149,6 +161,7 @@ slk/suspicion.py      M8  how suspicious each file is, and why
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/explain.py        M8  optional: a local model explains a finished report; the only module that opens a connection
 slk/detect.py         M8  detect/: scan rules, hashes, block lists; decides what is safe to list
+slk/docrules.py       M8  scan rules for scripts and documents; opens files for slk scan --inside
 slk/scan.py           M8  matches those rules and hashes against files, without YARA
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
 slk/ports.py          M4  C2 port: constant stored beside a stack-string host, only if its users reach htons/connect
@@ -277,7 +290,8 @@ unhandled API; give every finding an RVA so someone else can check it.
 * `report --decompile` picks functions by resolved API-hash sites, so PEs without any are skipped; use
   `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
 * `detect/` has YARA rules only for the evidence named under [Scan and block](#scan-and-block). A sample without any gets no rule, and no hash if
-  nothing ties it to an attack. `slk scan` does not open archives or disk images.
+  nothing ties it to an attack. `slk scan` opens archives and documents only with `--inside`, and never disk images.
+* .NET: text that the program decrypts with its own code, and programs behind a protector, are not recovered.
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
 

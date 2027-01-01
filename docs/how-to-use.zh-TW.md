@@ -128,7 +128,10 @@ Network
 
 ```bash
 slk scan out/case1 /path/to/check
+slk scan --inside out/case1 /path/to/check
 ```
+
+加上 `--inside` 會一併打開壓縮檔和文件。速度較慢，但 Office 巨集和 ZIP 裡的腳本只有這樣才找得到。
 
 `FOUND` 後面是檔案名稱和符合的規則。ClamAV 和 YARA 也能用同一組規則：
 
@@ -143,7 +146,7 @@ yara -r out/case1/detect/scan.yar /path/to/check
 |---|---|
 | `block-ip.txt`, `block-domain.txt`, `block-url.txt` | 防火牆封鎖清單，例如 Palo Alto 的 External Dynamic List、FortiGate 的 threat feed、OPNsense 的 alias。網域清單也適合 DNS 過濾 |
 | `suricata.rules` | 給 Suricata 用的警示規則，針對同一批位址。只會警示，不會封鎖 |
-| `scan.yar` | YARA 規則，可以抓到惡意程式和它的變種 |
+| `scan.yar` | YARA 規則，可以抓到惡意程式和它的變種，也包含腳本、巨集和捷徑。名稱以 `_inside` 結尾的規則要用 `slk scan --inside` |
 | `clamav.hsb`, `sha256.txt` | 檔案本身的雜湊值，給 ClamAV、防毒軟體和 EDR 使用 |
 | `held-back.csv` | 有找到但沒有列入的項目，附上原因 |
 
@@ -159,7 +162,7 @@ slk feed out/case1 out/case2 -o feed --allow allow.txt
   真正的 C2 也可能在裡面，請查證後再自己加進防火牆。
 - **先警示，再封鎖。** 先用只回報的模式觀察幾天，再讓產品自動刪檔或斷線。
 - **IP 會換主人。** 幾個月後如果沒有再看到連線，就把它移除。
-- **這不能取代防毒軟體。** 規則只能找到你分析過的案件和相近的變種。它不會檢查 ZIP 裡面的檔案，`slk scan` 也不會打開映像檔。
+- **這不能取代防毒軟體。** 規則只能找到你分析過的案件和相近的變種。沒加 `--inside` 時不會檢查 ZIP 裡面的檔案；`slk scan` 一律不打開映像檔。
 
 ## 5. 讓 AI 接手追查（選用）
 
