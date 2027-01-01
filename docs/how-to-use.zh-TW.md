@@ -51,8 +51,8 @@ slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
 
-它會打開 ZIP、ISO 和 IMG，檢查裡面的檔案，也看得懂程式、腳本、捷徑、Office 文件和 PDF。7-Zip、RAR 等其他壓縮檔不會打開，
-請在分析用的電腦上自己解開，再分析整個資料夾。
+它會打開 ZIP、7-Zip、RAR、CAB、ISO、IMG 和安裝檔（MSI），檢查裡面的檔案，也看得懂程式、腳本、捷徑、Office 文件、OneNote 和 PDF。
+打不開的部分會寫在報告裡，請在分析用的電腦上自己解開，再分析整個資料夾。
 
 一個案例大約一分鐘。沒有指定 `-o` 時，結果會放在目前資料夾的 `out/<名稱>/`。
 `--fast` 比較快，但可能漏掉在程式碼裡組合出來的位址，所以不要只靠它下結論。
@@ -277,7 +277,7 @@ uv tool uninstall sideload-kit
 | `UNREADABLE, NOT ANALYSED` | 檔案可能被防毒軟體擋住。請在隔離的虛擬機裡操作，只排除一個樣本資料夾。不要在工作用的電腦上關閉防護 |
 | `Skipped: decompilation (...)` | 沙箱還沒準備好，其他結果仍然有效。請看步驟 6 |
 | `is not a PE file` | 這個指令只接受 EXE 或 DLL。映像檔和資料檔請用 `slk analyze` |
-| `NOT OPENED: ...` | `slk` 讀不到這個部分，例如 RAR 或有密碼的檔案。請在分析用的電腦上解開，再分析整個資料夾 |
+| `NOT OPENED: ...` | `slk` 讀不到這個部分，例如密碼不明的壓縮檔。請在分析用的電腦上解開，再分析整個資料夾 |
 | `PACKED: ...` | 程式被壓縮或保護過，`slk` 只看到一小部分。沒有發現不等於無害 |
 | `... has no detection files` | 這個資料夾是舊版產生的，請對樣本重新執行 `slk analyze` |
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |

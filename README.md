@@ -52,12 +52,16 @@ vendor's domains too, so check the source given next to it.
 |---|---|
 | PowerShell, VBScript, JavaScript, batch, HTA, HTML, WSF, `.reg`, `.url` | Undoes joined strings, character codes, base64, gzip, reversed text; finds addresses, behaviour, programs carried as text. Evaluates nothing |
 | Shortcuts (`.lnk`) | Target, arguments, icon, maker's computer name, data attached behind the shortcut |
-| ZIP, ISO / IMG | Takes the files out, 4 levels deep, and analyses each. Tries the usual sample passwords (`infected`, ...) |
+| ZIP, 7-Zip, RAR, CAB, gzip, bzip2, xz, tar, ISO / IMG | Takes the files out, 4 levels deep, and analyses each. Tries the usual sample passwords (`infected`, ...) |
+| Windows installer (MSI) | Programs and cabinets inside, and the commands and scripts that run during installation |
+| OneNote (`.one`) | Attached files, and whether one of them is a program or script |
 | Word, Excel, PowerPoint (old and new), RTF | Macro source, what starts by itself, templates and objects loaded from elsewhere, DDE, Excel 4.0 sheets, embedded files |
 | PDF | Links, scripts, actions that start by themselves, attached files |
 | EXE, DLL | Signature, API hashing, what the imports make possible (injection, keystrokes, ...), packer, .NET, and the steps below |
 
-7-Zip, RAR, CAB, MSI, OneNote, CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**; packed programs are not unpacked and .NET code
+CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**. Nor are PPMd and Deflate64 compression in 7-Zip and RAR, RAR files older than
+version 2.9, Quantum cabinets, and archives split over several files. The archive readers are Python code of this project, because a damaged archive must not
+reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum. Packed programs are not unpacked and .NET code
 is not read. The report says so for each file.
 
 **How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and

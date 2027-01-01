@@ -7,13 +7,14 @@ from __future__ import annotations
 import os, re
 from . import iso9660
 
+SEVENZIP, RAR, CAB, GZIP, XZ, BZIP2, TAR, ONENOTE, MSI, JAR, APK = ('7-Zip archive', 'RAR archive', 'CAB archive', 'gzip archive', 'xz archive', 'bzip2 archive', 'tar archive', 'OneNote document', 'Windows installer (MSI)',
+                                                                   'Java archive', 'Android app')
 PE, ZIP, OOXML, OLE, PDF, LNK, ISO, RTF = 'PE', 'ZIP archive', 'Office document (OOXML)', 'Office document (OLE)', 'PDF', 'Windows shortcut (LNK)', 'disk image (ISO 9660)', 'RTF document'
 PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE = ('PowerShell script', 'VBScript', 'JavaScript', 'batch script', 'HTML application (HTA)', 'HTML page', 'Windows script file',
                                                   'registry file', 'internet shortcut')
 PY, SH, TEXT, DATA = 'Python script', 'shell script', 'text', 'data'
 SCRIPTS = (PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE, PY, SH)
-UNOPENED = ('7-Zip archive', 'RAR archive', 'CAB archive', 'gzip archive', 'xz archive', 'bzip2 archive', 'tar archive', 'OneNote document', 'compiled help (CHM)', 'virtual disk (VHD)',
-            'virtual disk (VHDX)', 'encoded script (VBE/JSE)', 'Java archive', 'Android app', 'Windows installer (MSI)')      # recognised, but slk does not look inside
+UNOPENED = ('compiled help (CHM)', 'virtual disk (VHD)', 'virtual disk (VHDX)', 'encoded script (VBE/JSE)')      # recognised, but slk does not look inside
 _MAGIC = [(b'MZ', PE), (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', OLE), (b'L\0\0\0\x01\x14\x02\0', LNK), (b'{\\rt', RTF), (b"7z\xbc\xaf'\x1c", '7-Zip archive'), (b'Rar!\x1a\x07', 'RAR archive'),
           (b'MSCF\0\0\0\0', 'CAB archive'), (b'\x1f\x8b\x08', 'gzip archive'), (b'\xfd7zXZ\0', 'xz archive'), (b'BZh', 'bzip2 archive'), (b'ITSF', 'compiled help (CHM)'), (b'conectix', 'virtual disk (VHD)'), (b'vhdxfile', 'virtual disk (VHDX)'),
           (bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3'), 'OneNote document'), (b'#@~^', 'encoded script (VBE/JSE)'), (b'\x7fELF', 'Linux program (ELF)'),

@@ -31,7 +31,7 @@ def streams(raw: bytes) -> list[dict]:
     for o in range(0, len(d) - 127, 128):
         n, = struct.unpack_from('<H', d, o + 64)
         left, right, child = struct.unpack_from('<3I', d, o + 68); start, size = struct.unpack_from('<IQ', d, o + 116)
-        ents.append(dict(name=d[o:o + max(0, min(n, 64) - 2)].decode('utf-16le', 'replace'), kind=d[o + 66], left=left, right=right, child=child, start=start, size=size & (0xFFFFFFFF if shift == 9 else 2 ** 63)))
+        ents.append(dict(name=d[o:o + max(0, min(n, 64) - 2)].decode('utf-16le', 'replace'), kind=d[o + 66], left=left, right=right, child=child, start=start, size=size & (0xFFFFFFFF if shift == 9 else 2 ** 63 - 1)))
     if not ents or ents[0]['kind'] != 5: raise ValueError('no root entry')
     root_secs = chain(ents[0]['start'], fat, len(raw) // ss + 1); mini = body(root_secs)
     mf = body(chain(mini_start, fat, len(raw) // ss + 1)); minifat = list(struct.unpack(f'<{len(mf) // 4}I', mf[:len(mf) // 4 * 4]))

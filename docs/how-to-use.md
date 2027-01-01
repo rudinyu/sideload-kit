@@ -52,8 +52,8 @@ slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
 
-It opens ZIP, ISO and IMG files and looks inside them. It reads programs, scripts, shortcuts, Office documents and PDFs. Other archives, such as
-7-Zip and RAR, are not opened: unpack those yourself in the analysis machine and analyze the folder.
+It opens ZIP, 7-Zip, RAR, CAB, ISO, IMG and installer (MSI) files and looks inside them. It reads programs, scripts, shortcuts, Office documents,
+OneNote files and PDFs. What it cannot open is named in the report: unpack that yourself in the analysis machine and analyze the folder.
 
 A case takes about a minute. Results go to `out/<name>/` in the current folder unless you pass `-o`.
 `--fast` is quicker but can miss addresses that are assembled in code, so do not rely on it for a verdict.
@@ -280,7 +280,7 @@ uv tool uninstall sideload-kit
 | `UNREADABLE, NOT ANALYSED` | Antivirus probably blocked the file. Work in an isolated virtual machine and exclude one sample folder there. Do not turn protection off on a work computer |
 | `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 6 |
 | `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
-| `NOT OPENED: ...` | `slk` cannot read that part, for example a RAR file or one with a password. Unpack it in the analysis machine and analyze the folder |
+| `NOT OPENED: ...` | `slk` cannot read that part, for example an archive with an unknown password. Unpack it in the analysis machine and analyze the folder |
 | `PACKED: ...` | The program is compressed or protected and `slk` saw little of it. Do not read an empty result as harmless |
 | `... has no detection files` | The folder comes from an older version. Run `slk analyze` on the samples again |
 | `several inputs are named ...` | Two files share a name. Analyze them separately |
