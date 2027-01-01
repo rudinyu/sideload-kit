@@ -52,7 +52,8 @@ slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
 
-It opens ZIP, 7-Zip, RAR, CAB, ISO, IMG and installer (MSI) files and looks inside them. It reads programs, scripts, shortcuts, Office documents,
+It opens ZIP, 7-Zip, RAR and CAB files (split ones too), ISO, IMG, virtual disks (VHD, VHDX), help files (CHM), installers (MSI, NSIS) and Python programs
+made with PyInstaller, and looks inside them. Keep all parts of a split archive in one folder and analyze the folder. It reads programs, scripts (also VBE, JSE), shortcuts, Office documents,
 OneNote files and PDFs. What it cannot open is named in the report: unpack that yourself in the analysis machine and analyze the folder.
 
 A case takes about a minute. Results go to `out/<name>/` in the current folder unless you pass `-o`.

@@ -51,7 +51,8 @@ slk analyze case1/
 slk analyze setup.exe helper.dll data.bin -o out/case1
 ```
 
-它會打開 ZIP、7-Zip、RAR、CAB、ISO、IMG 和安裝檔（MSI），檢查裡面的檔案，也看得懂程式、腳本、捷徑、Office 文件、OneNote 和 PDF。
+它會打開 ZIP、7-Zip、RAR、CAB（包含分割檔）、ISO、IMG、虛擬硬碟（VHD、VHDX）、說明檔（CHM）和安裝檔（MSI、NSIS），以及用 PyInstaller 做成的 Python 程式，檢查裡面的檔案。它也看得懂程式、腳本（包含 VBE、JSE）、捷徑、Office 文件、OneNote 和 PDF。
+分割檔請把每一份都放在同一個資料夾，一起分析。
 打不開的部分會寫在報告裡，請在分析用的電腦上自己解開，再分析整個資料夾。
 
 一個案例大約一分鐘。沒有指定 `-o` 時，結果會放在目前資料夾的 `out/<名稱>/`。

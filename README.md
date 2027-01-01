@@ -50,27 +50,32 @@ vendor's domains too, so check the source given next to it.
 ## What it reads
 | Files | What slk does |
 |---|---|
-| PowerShell, VBScript, JavaScript, batch, HTA, HTML, WSF, `.reg`, `.url` | Undoes joined strings, character codes, base64, gzip, reversed text; finds addresses, behaviour, programs carried as text. Evaluates nothing |
+| PowerShell, VBScript, JavaScript (also encoded: VBE, JSE), batch, HTA, HTML, WSF, `.reg`, `.url` | Undoes joined strings, character codes, base64, gzip, reversed text; finds addresses, behaviour, programs carried as text. Evaluates nothing |
 | Shortcuts (`.lnk`) | Target, arguments, icon, maker's computer name, data attached behind the shortcut |
-| ZIP, 7-Zip, RAR, CAB, gzip, bzip2, xz, tar, ISO / IMG | Takes the files out, 4 levels deep, and analyses each. Tries the usual sample passwords (`infected`, ...) |
+| ZIP, 7-Zip, RAR, CAB, gzip, bzip2, xz, tar, ISO / IMG, also split over several files | Takes the files out, 4 levels deep, and analyses each. Tries the usual sample passwords (`infected`, ...) |
+| Disk images (VHD, VHDX, raw) with FAT, exFAT or NTFS | Takes the files out without mounting, hidden NTFS streams too |
+| Compiled help (`.chm`) | Pages with scripts, programs inside |
 | Windows installer (MSI) | Programs and cabinets inside, and the commands and scripts that run during installation |
+| Programs that carry other files: PyInstaller, NSIS, .NET single-file, self-extracting archives | Takes the files out. Lists names and texts of compiled Python scripts and the steps of an NSIS installer |
 | OneNote (`.one`) | Attached files, and whether one of them is a program or script |
 | Word, Excel, PowerPoint (old and new), RTF | Macro source, what starts by itself, templates and objects loaded from elsewhere, DDE, Excel 4.0 sheets, embedded files |
 | PDF | Links, scripts, actions that start by themselves, attached files |
 | EXE, DLL | Signature, API hashing, what the imports make possible (injection, keystrokes, ...), packer, and the steps below |
-| .NET programs | What every method calls, texts it hides (base64, reversed, joined), addresses it downloads from, files carried as resources. Texts that the program decrypts with its own code are not recovered |
+| .NET programs | What every method calls, texts it hides (base64, reversed, joined), addresses it downloads from, files carried as resources. Works out texts that the program decrypts with its own code, by interpreting only that code |
 
-CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**. Nor are PPMd and Deflate64 compression in 7-Zip and RAR, RAR files older than
-version 2.9, Quantum cabinets, and archives split over several files. The archive readers are Python code of this project, because a damaged archive must not
-reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum. Programs packed with UPX are restored
-without running them. Other packers (VMProtect, Themida, ...) cannot be undone that way and are only named, and so is
-.NET code behind a protector (ConfuserEx, .NET Reactor, ...).
+**Not opened**, and named in the report: Inno Setup and AutoIt programs, NSIS with bzip2, VMDK, WIM and DMG images, encrypted disks, RAR 1.5, RAR 7 with a
+dictionary over 4 GB, ZIP with PPMd, Implode or Shrink, and split archives with a part missing. The archive readers are Python code of this project, because a
+damaged archive must not reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum.
+
+Programs packed with UPX are restored without running them. Other packers are only named. VMProtect and Themida turn the code into instructions of their own, so the
+original is no longer in the file. MPRESS, ASPack and similar could be undone, but no sample was at hand to check an unpacker against. Code behind a .NET
+protector (ConfuserEx, .NET Reactor, ...) is not restored.
 
 **How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and
 stands at the top of `slk/suspicion.py`. `nothing found` is not "safe". Measured on files shipped with ordinary software: of 4,366 scripts
 and documents and 1,948 Windows programs, none was rated high; 125 were medium, mostly Excel add-ins with macros and PDF forms with scripts
-(version 0.11; repeated in 0.12 on 1,100 files, 300 of them .NET: none high). The script and document
-readers were tested on self-made files only, because no real malicious ones were at hand: how many they miss is unknown.
+(version 0.11; repeated on 1,100 files in 0.12 and on 957 in 0.13: none high). Most script, document and disk-image readers were
+tested on self-made files, because few real malicious ones were at hand: how many they miss is unknown.
 
 ## Scan and block
 `OUT/detect/` holds what scanners and firewalls can load: `scan.yar` (YARA and ClamAV), `clamav.hsb`, `sha256.txt`, `block-ip.txt`,
@@ -140,8 +145,10 @@ slk/apihash.py        M3  pluggable hash algos (fnv1a_lower, ror13, djb2, crc32.
                           cached resolve() (one hash table per algo+seed+dictionary)
 slk/capability.py     M3  what a program can do, from functions that only mean something together; packer
 slk/dotnet.py         M3  .NET programs: calls, hidden texts, resources, from metadata and instructions
+slk/il.py, ilapi.py   M4  interprets the .NET code that decrypts a text; any call it does not know stops it
 slk/strings_x.py      M4  single-byte XOR brute force; per-function Unicorn stack-string recovery
 slk/script_x.py       M4  addresses and behaviour in script source; undoes text tricks, evaluates nothing
+slk/encoded.py        M4  VBE and JSE scripts back to source
 slk/crypto_id.py      M5  constants + rotate statistics → "ChaCha variant 16/11/8/5" style hints
 slk/emu.py            M6  Emu(mode='x64'|'x86'): run_function()/run_until(), built-in handlers
 slk/carve.py          M7  entropy, embedded-PE carving, plaintext scoring
@@ -149,6 +156,11 @@ slk/container.py      M7  guess an unknown container's structure (XOR'd length t
 slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extract files without mounting
 slk/archive.py        M7  archives of every kind, with limits on size, number and depth
 slk/sevenzip.py, rar.py, cab.py, aes.py   M7  the 7-Zip, RAR and cabinet formats and their encryption
+slk/ppmd.py, deflate64.py, quantum.py, des.py   M7  older compression methods, and DES for .NET texts
+slk/volumes.py        M7  puts archives together that are split over several files
+slk/vdisk.py, fat.py, ntfs.py   M7  VHD, VHDX and raw disks, and the files on them
+slk/chm.py            M7  compiled help files
+slk/bundle.py, nsis.py, pycode.py   M7  files carried by PyInstaller, NSIS, .NET single-file and self-extracting programs
 slk/msi.py            M7  installers: actions, scripts, files
 slk/onenote.py        M7  files attached to OneNote pages
 slk/upx.py            M7  restores programs packed with UPX, without running them
@@ -291,7 +303,8 @@ unhandled API; give every finding an RVA so someone else can check it.
   `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
 * `detect/` has YARA rules only for the evidence named under [Scan and block](#scan-and-block). A sample without any gets no rule, and no hash if
   nothing ties it to an attack. `slk scan` opens archives and documents only with `--inside`, and never disk images.
-* .NET: text that the program decrypts with its own code, and programs behind a protector, are not recovered.
+* .NET: text is worked out only if the code that decrypts it needs nothing from outside (network, files, the computer's own values). Programs behind a protector are not restored.
+* Compiled Python is shown as names and texts, not as source. Modules that PyInstaller encrypted, and scripts changed by PyArmor, stay closed.
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
 

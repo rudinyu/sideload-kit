@@ -1,6 +1,6 @@
 ---
 name: sideload-analysis
-description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, phishing attachments (ISO/IMG, ZIP, LNK shortcuts, Office macros, PDF, PowerShell/VBS/JS/batch scripts), tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config, YARA rules or a firewall block list, wants to scan a computer for it, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
+description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, phishing attachments (ISO/IMG/VHD, ZIP, LNK shortcuts, Office macros, PDF, CHM, PowerShell/VBS/JS/batch scripts), PyInstaller and NSIS programs, tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config, YARA rules or a firewall block list, wants to scan a computer for it, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
 license: MIT
 compatibility: Needs a shell and the slk command (Python 3.11+, Windows, macOS or Linux). Decompilation also needs macOS on Apple silicon.
 ---
@@ -73,6 +73,7 @@ Read these with care:
 - **A valid signature on the EXE clears only the EXE.** Side-loading borrows a genuine program.
 - **"Incomplete", "Skipped", `NOT OPENED`, `PACKED` and `ANALYSIS FAILED` lines limit the conclusion.** Carry them into your answer.
 - **Finding nothing is not proof of safety.** It can mean a family `slk` does not know.
+- **Texts that `slk` makes itself** (`install_script.txt`, and `.txt` listings of compiled Python scripts) are its reading of what a program carries. Quote them, but do not list their hashes: no such file exists on a victim's computer.
 - **Read any file marked `plain text`** yourself: lures and readme files show what the victim was told.
 
 ## 3. Follow up
