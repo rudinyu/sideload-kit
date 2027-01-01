@@ -135,7 +135,7 @@ def config_rows(res: dict) -> list[dict]:
             if 'section' in i: loc = f'{i["section"]}+{i["offset"]:#x} (RVA {i["rva"]:#x}, xor {i["key"]:#x})'
             elif i['kind'] == 'port':
                 rows.append(dict(kind='port', value=i['value'], source=f'{name} constant at {i["va"]:x} in fn {i["host_fn"]:x}', how=port_note(i), found_in=where)); continue
-            elif i['how'] in ('revealed', 'joined', 'download'): loc = f'.NET code at RVA {i["rva"]:#x}'
+            elif i['how'] in ('revealed', 'decrypted', 'joined', 'download'): loc = f'.NET code at RVA {i["rva"]:#x}'
             elif 'va' in i: loc = f'stack string in fn {i["va"]:x}'
             else: loc = f'file offset {i["offset"]:#x}'
             rows.append(dict(kind=i['kind'], value=i['value'], source=f'{name} {loc}', how=i['how'], level=levels.get(a['sha256'], ''), found_in=where))

@@ -250,12 +250,15 @@ def _analyze_doc(res: dict, r: dict, path: str, out: str) -> list[tuple[dict, st
         with open(path, 'rb') as f: raw = f.read()
         a = READERS[r['format']](raw) if r['format'] in READERS else script_x.analyze(raw, r['format'])
     doc = dict(file=r['file'], origin=r.get('origin'), sha256=r['sha256'], format='split archive' if s else r['format'], iocs=a['iocs'], findings=a['findings'])
-    if a['text']:
-        d = os.path.join(res['out_dir'], 'decoded'); os.makedirs(d, exist_ok=True)
-        doc['decoded'] = os.path.join(d, f'{iso9660.safe_name(r["file"].rsplit("/", 1)[-1])}_{r["sha256"][:8]}.txt')
-        with open(doc['decoded'], 'w', encoding='utf-8', errors='replace') as f: f.write(a['text'])
+    if a['text']: doc['decoded'] = _decoded(res, r, a['text'])
     res['docs'].append(doc)
     return _save_children(res, r, a['children'], out)
+
+def _decoded(res: dict, r: dict, text: str) -> str:
+    """Write a readable version of what r hides to out/decoded/ and return the path."""
+    d = os.path.join(res['out_dir'], 'decoded'); os.makedirs(d, exist_ok=True); p = os.path.join(d, f'{iso9660.safe_name(r["file"].rsplit("/", 1)[-1])}_{r["sha256"][:8]}.txt')
+    with open(p, 'w', encoding='utf-8', errors='replace') as f: f.write(text)
+    return p
 
 def _unpack(path: str) -> tuple[list[dict], str]:
     """([the original of a UPX-packed program] or [], why it could not be restored or ''). For _save_children; the offset is that of the packed block."""
@@ -276,6 +279,8 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
             a = dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file']))
             res['pe_analysis'].append(a); c = a.get('capability') or dict(packed='', built=[])
             if a.get('capability_error'): r['flags'].append('ANALYSIS FAILED: ' + a['capability_error'])
+            if t := (c.get('dotnet') or {}).pop('texts', None):
+                p = _decoded(res, r, '\n'.join(f'{rva:#x}\t{s}' for rva, s in t)); r['flags'].append(f'{len(t)} texts that the program decrypts itself were worked out without running it: {os.path.relpath(p, res["out_dir"])}')
             kept = a.pop('carried', []); inside, why = _unpack(path)
             if inside: r['flags'].append('packed with UPX; the original program was restored without running it and is analysed below')
             elif c['packed'] or why: r['flags'].append(f'PACKED: {c["packed"] or "UPX"}; {why or "slk does not unpack it"}, so most of the program was not seen')

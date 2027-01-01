@@ -78,7 +78,7 @@ def not_proven(kind: str, how: str, found_in: str, level: str = '') -> str:
     if how in ('decoded', 'download'):                       # hidden on purpose, or given to a download command
         if kind != 'url': return 'only part of an address, read from a script or document'
         return '' if level == HIGH else 'used by a file that is not rated high'
-    if found_in == CONFIG or found_in in (PAYLOAD, UNSIGNED) and how in ('stack', 'revealed'): return ''
+    if found_in == CONFIG or found_in in (PAYLOAD, UNSIGNED) and how in ('stack', 'revealed', 'decrypted'): return ''
     if how == 'xor':
         if kind == 'url' and found_in in (PAYLOAD, UNSIGNED, TAMPERED): return ''
         return 'short text found by trying XOR keys can be chance'

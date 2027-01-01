@@ -36,7 +36,7 @@ def _program(a: dict, signed: bool) -> list[dict]:
     """Reasons from the static pass over one program."""
     out, sites = [], [s for s in a['api_sites'] if s['resolved']]
     if sites: out.append(dict(what=f'finds {len(sites)} Windows functions by hash instead of by name', strength=DECISIVE if len(sites) >= MIN_SITES else MID, where=f'first at RVA {sites[0]["rva"]:#x}'))
-    hidden = [i for i in a['iocs'] if i['how'] == 'stack' and i['kind'] in ('url', 'domain', 'ipv4') or i['how'] in ('xor', 'revealed') and i['kind'] == 'url']
+    hidden = [i for i in a['iocs'] if i['how'] == 'stack' and i['kind'] in ('url', 'domain', 'ipv4') or i['how'] in ('xor', 'revealed', 'decrypted') and i['kind'] == 'url']
     if hidden and not signed: out.append(dict(what=f'hides an address from plain reading: {hidden[0]["value"]}', strength=STRONG, where=f'RVA {hidden[0]["rva"]:#x}'))
     return out + _findings((a.get('capability') or {}).get('findings', []), signed)
 

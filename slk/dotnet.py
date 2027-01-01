@@ -1,7 +1,7 @@
 """Module 3 helper: .NET programs. Reads the metadata tables and walks the instructions of every method; nothing is run and nothing is decompiled to C#.
 
 Gives what the code calls, which texts it uses where, texts it joins or hides in ordinary ways (base64, reversed, joined constants), and the files it
-carries as resources. Places are RVAs of instructions, or file offsets for data. Texts that the program decrypts with its own code are not recovered."""
+carries as resources. Places are RVAs of instructions, or file offsets for data. Texts that the program decrypts with its own code are worked out by slk.il."""
 from __future__ import annotations
 import base64, re, struct, zlib
 from collections import Counter
@@ -87,7 +87,7 @@ class Meta:
     def signature(self, token: int) -> bytes:
         t, r = token >> 24, self.row(token >> 24, token & 0xFFFFFF) if token >> 24 in (6, 10) else None; return self.blob(r[4 if t == 6 else 2])[0] if r else b''
 
-_NEEDED = {1, 2, 4, 6, 10, 12, 27, 28, 29, 32, 35, 40, 43, 26}
+_NEEDED = {1, 2, 4, 6, 10, 12, 17, 27, 28, 29, 32, 35, 40, 43, 26}
 
 # --- instructions ---------------------------------------------------------------------------
 _SIZE = {**dict.fromkeys([*range(0x0E, 0x14), 0x1F, *range(0x2B, 0x38), 0xDE], 1), **dict.fromkeys([0x20, 0x22, 0x27, 0x28, 0x29, *range(0x38, 0x45), *range(0x6F, 0x76), 0x79, *range(0x7B, 0x82), 0x8C, 0x8D, 0x8F, 0xA3, 0xA4, 0xA5, 0xC2, 0xC6, 0xD0, 0xDD], 4), 0x21: 8, 0x23: 8}
@@ -162,14 +162,14 @@ def version(pe: PEImage) -> str | None:
     return root[16:16 + min(struct.unpack_from('<I', root, 12)[0], 255)].split(b'\0')[0].decode('latin-1') if root[:4] == b'BSJB' and len(root) > 16 else ''
 
 def analyze(pe: PEImage) -> dict | None:
-    """None for other programs. Else {version, methods, unread, protector, findings, iocs, children} with findings, iocs and children like
-    script_x.analyze; iocs hold addresses that cannot be read plainly in the file (how: 'revealed' or 'joined') and
+    """None for other programs. Else {version, methods, unread, protector, findings, iocs, children, texts: [(RVA, decrypted text)]} with findings, iocs and children like
+    script_x.analyze; iocs hold addresses that cannot be read plainly in the file (how: 'decrypted', 'revealed' or 'joined') and
     those in a method that downloads ('download'). Raises ValueError when the metadata is damaged."""
     if version(pe) is None: return None
     try: m = Meta(pe)
     except (struct.error, IndexError) as ex: raise ValueError(f'damaged metadata ({ex})') from None
     from .pipeline import iocs_in
-    out = dict(version=m.version, methods=0, unread=0, protector='', findings=[], iocs=[], children=[]); seen: dict[str, tuple[int, str]] = {}; per: list[tuple[dict, str]] = []; stores, labs, done, native = {}, {}, set(), 0
+    out = dict(version=m.version, methods=0, unread=0, protector='', findings=[], iocs=[], children=[], texts=[]); seen: dict[str, tuple[int, str]] = {}; per: list[tuple[dict, str]] = []; stores, labs, done, native = {}, {}, set(), 0
     say = lambda what, lvl, rva, text='', place='code at RVA': out['findings'].append(dict(what=what, strength=lvl, where=f'{place} {rva:#x}', seen=text[:100]))
     kinds: dict[int, list[str]] = {}
     def kind_of(tok):
@@ -208,6 +208,13 @@ def analyze(pe: PEImage) -> dict | None:
         except ValueError: out['unread'] += 1
         if 'download' in here: given += urls
         if here: per.append((here, m.member(6 << 24 | i)))
+    for rva, v, own, mixed in _decrypt(m):
+        if isinstance(v, bytes):
+            if not any(c['data'] == v for c in out['children']): out['children'].append(dict(name=f'decrypted_{rva:x}.bin', data=v, offset=rva, note='decrypted by the code of the .NET program, without running it')); say('carries a program or archive that its own code decrypts', 'strong', rva)
+            continue
+        literal(v, rva, False); hidden.append((v, rva, ('decrypted' if own else 'revealed') if mixed else 'joined'))
+        if mixed and (rva, v) not in out['texts']: out['texts'].append((rva, v))
+    if out['texts']: say(f'hides {len(out["texts"])} texts with its own code; they were decrypted without running it', 'weak', out['texts'][0][0], ' | '.join(t for _, t in out['texts'][:6]))
     refs = [m.s(r[1]) for t in (1, 2) for r in m.tables.get(t, ())] + [m.s(r[1]) for r in m.tables.get(2, ())]; names = '\n'.join(refs + [m.s(r[6 + 1]) for r in m.tables.get(35, ())] + [m.s(r[2]) for r in m.tables.get(2, ())] + [m.s(r[2]) for r in m.tables.get(40, ())])
     out['protector'] = next((p for k, p in _PROTECT if k in names), '')
     if not out['protector'] and out['methods'] >= 5 and out['unread'] * 4 > out['methods']: out['protector'] = 'an unknown protector'
@@ -228,10 +235,30 @@ def analyze(pe: PEImage) -> dict | None:
     for s, rva, how in hidden:
         for k, v in iocs_in(s):
             if k not in ('url', 'domain', 'ipv4') or (k, v) in plain or v.encode('utf-16le') in pe.raw or v.encode() in pe.raw: continue
+            host = v.split('://')[-1].split('/')[0].split(':')[0]
+            if how == 'decrypted' and (host.encode('utf-16le') in pe.raw or host.encode() in pe.raw): how = 'joined'         # only put together, not hidden
             plain.add((k, v)); out['iocs'].append(dict(kind=k, value=v, rva=rva, how=how))
     for s, rva in given: out['iocs'] += [dict(kind=k, value=v, rva=rva, how='download') for k, v in iocs_in(s) if k == 'url']
-    if (x := next((i for i in out['iocs'] if i['how'] == 'revealed'), None)) and {'download', 'start', 'load'} & seen.keys(): say('hides an address and runs or downloads programs', 'strong', x['rva'], x['value'])
+    if (x := next((i for i in out['iocs'] if i['how'] in ('revealed', 'decrypted')), None)) and {'download', 'start', 'load'} & seen.keys(): say('hides an address and runs or downloads programs', 'strong', x['rva'], x['value'])
     _resources(m, out, say); return out
+
+def _decrypt(m: Meta) -> list[tuple[int, object, bool, bool]]:
+    """What slk.il works out: [(RVA of the call, text or bytes of a program or archive, made by a method of the program, really transformed)]."""
+    from . import il
+    from .script_x import blob
+    got, x, seen = [], il.Machine(m), set(); ms = m.tables.get(6, ())
+    for i, r in enumerate(ms, 1):
+        if not r[0] or r[1] & 3: continue
+        def found(at, v, name, own, mixed):
+            rva = x.loaded(i)[4] + at
+            if isinstance(v, str):
+                s = v.encode('utf-16le', 'surrogatepass').decode('utf-16le', 'replace').rstrip('\0')
+                if not (own or name.endswith(('::GetString', '::ReadToEnd', '::.ctor')) and mixed) or len(s) < 3 or sum(c.isprintable() or c in '\r\n\t' for c in s) < len(s) * .95 or '\ufffd' in s: return
+                if (i, s) not in seen: seen.add((i, s)); got.append((rva, s[:20000], own, mixed))
+            elif mixed and len(v.v) > 256 and (k := blob(bytes(v.v))) and k[0] == 'file' and k[1][:64] not in seen: seen.add(k[1][:64]); got.append((rva, k[1], own, mixed))
+        x.scan(i, found)
+        if x.left <= 0 or len(got) > 5000: break
+    return got
 
 # --- resources ------------------------------------------------------------------------------
 def _resources(m: Meta, out: dict, say) -> None:
