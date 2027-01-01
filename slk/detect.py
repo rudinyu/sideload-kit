@@ -15,7 +15,7 @@ carries its RVA or file offset, and a rule that does not match the file it was m
 from __future__ import annotations
 import csv, datetime, hashlib, ipaddress, os, re
 from dataclasses import replace
-from . import authenticode, disasm, pipeline, scan
+from . import authenticode, disasm, docrules, filetype, pipeline, scan
 from .pe_load import PEImage
 from .report import CONFIG, PAYLOAD, SIGNED, TAMPERED, UNCHECKED, UNSIGNED, config_rows, file_kind, label, rel
 from .scan import Rule, Str
@@ -243,7 +243,7 @@ def rules(res: dict, ev: dict[str, str]) -> tuple[list[Rule], list[dict]]:
         r = Rule(name, desc, sha, tuple(strings), cond)
         if not scan.matches(r, data): held.append(dict(type='yara', value=name, reason='rule does not match its own sample', source=src, found_in='')); return
         seen.add(key); used.add(name); out.append(r)
-    path_of = {a['sha256']: a for a in res['pe_analysis']}
+    path_of = {a['sha256']: a for a in res['pe_analysis']}; docs = {(d['file'], d.get('origin')): d for d in res.get('docs', [])}
     for r in res['files']:
         h = r.get('sha256')
         if h not in ev or r.get('iso_files'): continue
@@ -257,6 +257,14 @@ def rules(res: dict, ev: dict[str, str]) -> tuple[list[Rule], list[dict]]:
         elif any('starts with x64 code' in f for f in r['flags']):
             raw = open(r['path'], 'rb').read()
             add(r['file'], 'stub', 'container that starts with an unpacking stub', h, [Str('stub', 'hex', _hex(raw[:STUB]), 'file offset 0x0')], '$stub at 0', raw)
+        elif d := docs.get((r['file'], r.get('origin'))):
+            with open(r['path'], 'rb') as f: raw = f.read()
+            if d['format'] in docrules.HOLDERS: continue             # an archive: the files in it get the rules
+            text = open(d['decoded'], encoding='utf-8', errors='replace').read() if d.get('decoded') else None
+            extra = b''.join(b for _, b in docrules.macro_projects(raw)) if d['format'] == filetype.OOXML else b''
+            made = docrules.made(raw, d['format'], text, [f['where'] for f in d['findings'] if f['strength'] in ('strong', 'medium', 'decisive')], extra)
+            for kind, desc, ss, cond, data in made: add(r['file'], kind, desc, h, ss, cond, data)
+            if not made: held.append(dict(type='yara', value=f'slk_{cid}_{ident(os.path.basename(r["file"]))}', reason='too little of its own to recognise variants; the hash is listed', source=label(r), found_in=file_kind(r)))
     for fr in res['families']:
         if fr.get('error'): continue
         ss, data = payload_strings(res, fr)

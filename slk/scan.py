@@ -2,7 +2,7 @@
 
 Reads only what slk/detect.py writes: sha256.txt and the small YARA subset of scan.yar (hex strings with ?? and [a-b], text
 as ASCII and UTF-16, 'N of them', 'all of them', '$x at 0', an MZ test). Files are read, never run, moved or deleted.
-Archives and disk images are not opened.
+Archives and documents are opened only when the caller passes `inside`; disk images never are.
 """
 from __future__ import annotations
 import hashlib, mmap, os, re
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Iterator
 
 MZ = 'uint16(0) == 0x5A4D'
+MAX_INSIDE = 100_000_000          # larger files are not opened
 
 
 @dataclass(frozen=True)
@@ -105,8 +106,9 @@ def walk(paths: list[str], failed: list[str]) -> Iterator[str]:
         elif os.path.isfile(p): yield p
         else: failed.append(f'{p}: no such file or folder')
 
-def scan(paths: list[str], rules: list[Rule], hashes: set[str], failed: list[str], count: list[int]) -> Iterator[tuple[str, list[str]]]:
-    """(path, what matched) for every file that matches. Unreadable files go to failed, count[0] is the number read."""
+def scan(paths: list[str], rules: list[Rule], hashes: set[str], failed: list[str], count: list[int], inside=None) -> Iterator[tuple[str, list[str]]]:
+    """(path, what matched) for every file that matches. Unreadable files go to failed, count[0] is the number read. inside(bytes, name) gives the
+    contents of archives and documents (docrules.inside), which are then tested too."""
     for p in walk(paths, failed):
         try:
             with open(p, 'rb') as f:
@@ -114,6 +116,10 @@ def scan(paths: list[str], rules: list[Rule], hashes: set[str], failed: list[str
                 with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
                     hits = ['sha256'] if hashlib.sha256(m).hexdigest() in hashes else []
                     hits += [r.name for r in rules if matches(r, m)]
+                    for d in inside(m[:], os.path.basename(p)) if inside and len(m) <= MAX_INSIDE else ():
+                        if hashlib.sha256(d).hexdigest() in hashes: hits.append('sha256 (inside)')
+                        hits += [f'{r.name} (inside)' for r in rules if r.name not in hits and matches(r, d)]
+                    hits = list(dict.fromkeys(hits))
         except (OSError, ValueError) as ex: failed.append(f'{p}: {getattr(ex, "strerror", None) or ex}'); continue
         count[0] += 1
         if hits: yield p, hits
