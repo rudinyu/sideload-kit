@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, filetype, lnk, office, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
+from . import archive, capability, filetype, lnk, office, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
@@ -90,6 +90,8 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
         sites.append(dict(va=va, rva=va - pe.base, seed=seed, target=tgt, resolved=hits, mov_va=st['mov_va'],
                           mov_bytes=st['mov_bytes'].hex(), cmp_bytes=st['cmp_bytes'].hex()))   # bytes for yara_gen
     rec['api_sites'] = sorted(sites, key=lambda s: s['va'])
+    try: rec['capability'] = capability.analyze(pe, {n: s['rva'] for s in rec['api_sites'] for ns in s['resolved'].values() for n in ns})
+    except Exception as ex: rec['capability_error'] = f'capabilities not judged: {type(ex).__name__}: {ex}'     # keep everything else
     strs = []
     for sec in ('.rdata', '.data'):
         s = pe.section(sec)
@@ -234,7 +236,12 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
     drv_out/<family>/) and the static pass over what it derived, else a container structure guess. Returns files found inside, if any."""
     origin = r.get('origin')
     if r.get('type') in ('exe', 'dll'):
-        try: res['pe_analysis'].append(dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file'])))
+        try:
+            a = dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file']))
+            res['pe_analysis'].append(a); c = a.get('capability') or dict(packed='', built=[])
+            if a.get('capability_error'): r['flags'].append('ANALYSIS FAILED: ' + a['capability_error'])
+            if c['packed']: r['flags'].append(f'PACKED: {c["packed"]}; slk does not unpack it, so most of the program was not seen')
+            r['flags'] += [b + ('; slk does not read .NET code' if b.startswith('.NET') else '') for b in c['built']]
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
         return
     if r.get('format') in filetype.SCRIPTS or r.get('format') in READERS or r.get('format') == filetype.TEXT:

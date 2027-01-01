@@ -183,8 +183,10 @@ def ioc_rows(res: dict) -> list[dict]:
     return uniq
 
 def behaviour_rows(res: dict) -> list[dict]:
-    """What scripts and documents do, one row per finding, with its place."""
-    return [dict(file=label(d), what=f['what'], strength=f['strength'], where=f['where'], seen=f['seen']) for d in res.get('docs', []) for f in d['findings']]
+    """What scripts and documents do and what programs are able to do, one row per finding, with its place."""
+    found = [(label(d), d['findings']) for d in res.get('docs', [])] + [(label(dict(file=a['name'], origin=a.get('origin'))), a['capability']['findings']) for a in res['pe_analysis'] if 'capability' in a] + \
+            [(rel(d['path'], res), d['analysis']['capability']['findings']) for d in res['derived'] if 'capability' in d.get('analysis', {})]
+    return [dict(file=n, what=f['what'], strength=f['strength'], where=f['where'], seen=f['seen']) for n, fs in found for f in fs]
 
 def decompiled_table(res: dict) -> str:
     """Section 5 (only with `report --decompile`): one row per decompiled function, code in its own file."""
