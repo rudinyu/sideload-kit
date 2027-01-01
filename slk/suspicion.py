@@ -61,9 +61,9 @@ def assess(res: dict) -> None:
         if d := docs.get((r['file'], r.get('origin'))): why += _findings(d['findings'], False)
         a = pes.get(r['sha256'])
         if a: why += _program(a, signed)
-        for h in dict.fromkeys(r.get('contains', [])):
-            c = by_hash.get(h)
-            if c and c['suspicion']['level'] in (HIGH, MEDIUM): why.append(dict(what=f'holds {c["file"]}, rated {c["suspicion"]["level"]}', strength=DECISIVE if c['suspicion']['level'] == HIGH else STRONG, where=f'offset {c["origin"].rsplit(":", 1)[-1]}'))
+        kids = [c for h in dict.fromkeys(r.get('contains', [])) if (c := by_hash.get(h)) and c['suspicion']['level'] in (HIGH, MEDIUM)]; sure = [c for c in kids if any(w['strength'] in (DECISIVE, STRONG) for w in c['suspicion']['reasons'])]
+        for c in kids:                     # several files with only medium reasons count once: ordinary installers hold many of those
+            why.append(dict(what=f'holds {c["file"]}, rated {c["suspicion"]["level"]}', strength=DECISIVE if c['suspicion']['level'] == HIGH else STRONG if c in sure or not sure and c is kids[0] else WEAK, where=f'offset {c["origin"].rsplit(":", 1)[-1]}'))
         unseen = r.get('type') == 'pe-unparseable' or any(f.startswith(_UNSEEN) for f in r['flags']) and label(r) not in opened or bool(d and any(f['what'].startswith('NOT OPENED') for f in d['findings'])) or bool(r.get('iso_error'))
         r['suspicion'] = _done(why, unseen)
         if d: d['level'] = r['suspicion']['level']

@@ -6,21 +6,23 @@ from unicorn import UC_HOOK_CODE
 
 PRINT = re.compile(rb'[\x20-\x7e]{5,}')
 
+_GOOD = frozenset(b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .:\\/_-%')
+_KEYS = [(k, bytes(c ^ k for c in range(256)), bytes(c for c in range(256) if 0x20 <= c ^ k < 0x7f), bytes(c for c in range(256) if c ^ k in _GOOD)) for k in range(1, 128)]      # printable text stays printable only with these keys
+
 def xor_bruteforce(data, min_score=0.9, min_len=5):
     """For every printable run try single-byte keys; report (offset, key, plaintext)."""
     out = []
-    good = set(b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .:\\/_-%')
     for m in PRINT.finditer(data):
         x = m.group()
         if len(x) < min_len: continue
         best = None
-        for k in range(1, 256):
-            o = bytes(c ^ k for c in x)
-            if all(0x20 <= c < 0x7f for c in o):
-                sc = sum(c in good for c in o) / len(o)
-                if best is None or sc > best[0]: best = (sc, k, o)
-        if best and best[0] >= min_score and best[2].lower() != best[2].upper():
-            out.append((m.start(), best[1], best[2]))
+        for k, table, shown, good in _KEYS:
+            if x.translate(None, shown): continue                       # something would not be printable
+            sc = 1 - len(x.translate(None, good)) / len(x)
+            if best is None or sc > best[0]: best = (sc, k, table)
+        if best and best[0] >= min_score:
+            o = x.translate(best[2])
+            if o.lower() != o.upper(): out.append((m.start(), best[1], o))
     return out
 
 def xor_region(data, key):

@@ -1,5 +1,5 @@
 """Small writers for the archive formats slk reads. Contents are invented and harmless. bsdtar reads the plain ones, which was checked by hand."""
-import hashlib, hmac, lzma, struct, zlib
+import hashlib, hmac, lzma, re, struct, zlib
 from slk import aes, cab as _cab, rar as _rar
 
 crc = lambda b: struct.pack('<I', zlib.crc32(b))
@@ -513,3 +513,57 @@ def deflate64(d, fixed=True):
     lit(256)
     if n: put(0, 8 - n)
     return bytes(out)
+
+
+# --- files behind a program ---
+def lzx_stored(blocks):
+    """LZX data made only of uncompressed blocks."""
+    swap = lambda b: bytes(x for k in range(0, len(b), 2) for x in (b[k + 1], b[k])); out = b''
+    for i, d in enumerate(blocks):
+        w = Bits()
+        if not i: w.put(0, 1)
+        w.put(3, 3).put(len(d), 24); h = w.bytes(); out += swap(h + b'\0' * (len(h) % 2)) + struct.pack('<3I', 1, 1, 1) + d + b'\0' * (len(d) % 2)
+    return out
+
+def pyinstaller(stub, entries, version=(3, 12), pyz=None, cookie=88):
+    """entries: [(name, kind, data, compressed?)]; pyz: {module: marshal data}."""
+    import marshal
+    if pyz is not None:
+        body, toc = b'', []
+        for n, d in pyz.items(): z = zlib.compress(d); toc.append((n, (0, 17 + len(body), len(z)))); body += z
+        d = b'PYZ\0' + bytes(4) + struct.pack('>i', 17 + len(body)) + bytes(5) + body + marshal.dumps(toc); entries = [*entries, ('PYZ-00.pyz', b'z', d, False)]
+    data, toc = b'', b''
+    for name, kind, d, squeeze in entries:
+        z = zlib.compress(d) if squeeze else d; n = name.encode() + b'\0'; n += bytes(-(18 + len(n)) % 16)
+        toc += struct.pack('>4iBc', 18 + len(n), len(data), len(z), len(d), squeeze, kind) + n; data += z
+    v = version[0] * (100 if version[1] > 9 else 10) + version[1]; total = len(data) + len(toc) + cookie
+    return stub + data + toc + b'MEI\x0c\x0b\x0a\x0b\x0e' + struct.pack('>4i', total, len(data), len(toc), v) + (f'python{version[0]}{version[1]}.dll'.encode().ljust(64, b'\0') if cookie == 88 else b'')
+
+def nsis(stub, files, steps, solid=True, wide=True, method='lzma', shift=0):
+    """files: {name: data}; steps: [(number, strings or numbers)]. A string '$n' stands for variable n."""
+    w = 2 if wide else 1; pool, where = bytearray(b'\0' * w), {}; code = {'var': 3, 'shell': 2} if wide else {'var': 253, 'shell': 254}
+    def text(s):
+        if not isinstance(s, str): return s
+        if s not in where:
+            where[s] = len(pool) // w
+            for part in re.split(r'(\$\d+)', s):
+                if re.fullmatch(r'\$\d+', part): n = int(part[1:]); pool.extend(bytes([code['var'], *([0] if wide else []), n & 127 | 128, n >> 7 | 128]))
+                else: pool.extend(part.encode('utf-16le' if wide else 'cp1252'))
+            pool.extend(b'\0' * w)
+        return where[s]
+    def press(d):
+        if method == 'lzma': return b'\x5d\0\0\x80\0' + lzma.compress(d, lzma.FORMAT_RAW, filters=[dict(id=lzma.FILTER_LZMA1, dict_size=1 << 23, lc=3, lp=0, pb=2)])
+        z = zlib.compressobj(9, zlib.DEFLATED, -15); return z.compress(d) + z.flush()
+    body, at, ents = b'', {}, b''
+    for n, d in files.items(): at[n] = len(body); c = d if solid else press(d); body += struct.pack('<I', len(c) | (0 if solid else 1 << 31)) + c
+    for op, *a in steps: a = [at[x[5:]] if isinstance(x, str) and x.startswith('file:') else text(x) for x in a]; ents += struct.pack('<7i', op + (shift if op >= 44 else 0), *(a + [0] * 6)[:6])
+    eo = 300; so = eo + len(ents); h = struct.pack('<I', 0) + b''.join(struct.pack('<II', *x) for x in ((eo, 0), (eo, 0), (eo, len(steps)), (so, 0), (so + len(pool), 0), (so + len(pool), 0), (0, 0), (0, 0))); h = h.ljust(eo, b'\0') + ents + bytes(pool)
+    data = press(struct.pack('<I', len(h)) + h + body) if solid else struct.pack('<I', len(press(h)) | 1 << 31) + press(h) + body
+    return stub + struct.pack('<I', 0) + b'\xef\xbe\xad\xdeNullsoftInst' + struct.pack('<II', len(h), 28 + len(data) + 4) + data + b'\x12\x34\x56\x78'
+
+def dotnet_bundle(stub, files, major=6):
+    """files: {name: (kind, data, compressed?)}. The mark of .NET is put at the end of the program."""
+    mark = bytes.fromhex('8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae'); base = len(stub) + 8 + len(mark); body, ents = b'', b''
+    for n, (kind, d, squeeze) in files.items():
+        z = zlib.compress(d, 9)[2:-4] if squeeze else d; ents += struct.pack('<qq', base + len(body), len(d)) + (struct.pack('<q', len(z) if squeeze else 0) if major >= 6 else b'') + bytes([kind, len(n)]) + n.encode(); body += z
+    head = struct.pack('<IIi', major, 0, len(files)) + b'\x04abcd' + (bytes(40) if major >= 2 else b''); return stub + struct.pack('<q', base + len(body)) + mark + body + head + ents

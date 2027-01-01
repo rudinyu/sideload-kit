@@ -1,5 +1,5 @@
 """`slk explain` against a fake Ollama on loopback: nothing leaves the computer, and slk checks what the model says."""
-import http.server, json, os, subprocess, sys, threading
+import ast, http.server, json, os, subprocess, sys, threading
 import pytest
 from slk import __main__ as cli, explain as ex, rea
 
@@ -138,7 +138,8 @@ def test_nothing_else_opens_connections():
         for f in files:
             if f.endswith('.py') and f != 'explain.py':
                 src = open(os.path.join(d, f), encoding='utf-8').read()
-                assert not any(w in src for w in ('import socket', 'urllib', 'http.client')), f
+                names = {a.name for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names} | {n.module or '' for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom)}
+                assert not {n.split('.')[0] for n in names} & {'socket', 'urllib', 'http', 'ssl', 'ftplib', 'asyncio'} and '__import__(' not in src, f
     code = f'import sys; sys.path.insert(0, {ROOT!r}); import slk.__main__; print("slk.explain" in sys.modules)'
     assert subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, encoding='utf-8').stdout.strip() == 'False'
 

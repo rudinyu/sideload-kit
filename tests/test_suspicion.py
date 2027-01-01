@@ -79,3 +79,14 @@ def test_explain_still_reads_the_file_table(tmp_path):
 def test_archives_are_not_called_disk_images(tmp_path):
     _, out, _, _ = run(tmp_path, {'a.zip': b.zipped({'x.js': 'var a = 1;'}), 'b.zip': b.zipped({'y.js': 'var b = 1;'})})
     assert explain.images(open(os.path.join(out, 'report.md'), encoding='utf-8').read()) == []
+
+
+def test_two_files_rated_medium_do_not_make_their_archive_high():
+    """An ordinary installer with two such programs was rated high, and its hash went to the block lists."""
+    one, two = _res(), _res()
+    for r in (one, two): r['pe_analysis'][0]['capability']['findings'] = [dict(what=w, strength='medium', where='import table', seen='') for w in ('installs a Windows service', 'reads saved passwords')]
+    for r, h, n in ((one, 'b' * 64, 'x.dll'), (two, 'c' * 64, 'y.dll')): r['files'][0].update(file=n, sha256=h, origin='setup.msi:0x10', signature=dict(status='unsigned')); r['pe_analysis'][0].update(name=n, file=n, sha256=h)
+    box = dict(file='setup.msi', type='data', sha256='d' * 64, size=1, flags=[], contains=['b' * 64, 'c' * 64])
+    res = dict(files=[box, one['files'][0], two['files'][0]], pe_analysis=[one['pe_analysis'][0], two['pe_analysis'][0]], derived=[], families=[], docs=[]); s.assess(res)
+    assert [r['suspicion']['level'] for r in res['files']] == ['medium'] * 3 and [w['strength'] for w in box['suspicion']['reasons']] == ['strong', 'weak']
+    two['pe_analysis'][0]['capability']['findings'][0]['strength'] = one['pe_analysis'][0]['capability']['findings'][0]['strength'] = 'strong'; s.assess(res); assert box['suspicion']['level'] == 'high'      # strong evidence in two files does add up

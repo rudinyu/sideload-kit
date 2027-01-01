@@ -84,13 +84,13 @@ _PACKERS = {'UPX0': 'UPX', 'UPX1': 'UPX', '.vmp0': 'VMProtect', '.vmp1': 'VMProt
 _MADE = ((b'Nullsoft', 'NSIS installer'), (b'Inno Setup Setup Data', 'Inno Setup installer'), (b'AU3!EA0', 'AutoIt script made into a program'), (b'MEI\x0c\x0b\x0a\x0b\x0e', 'Python script made into a program (PyInstaller)'), (b';!@Install@!UTF-8!', '7-Zip self-extracting archive'))
 
 def make(pe: PEImage) -> tuple[list[str], str]:
-    """(how the file was made, why it looks packed or ''). Packed or wrapped contents are not unpacked, so what slk sees is only the wrapper."""
+    """(how the file was made, why it looks packed or ''). Only names it; slk.upx and slk.bundle take out what they can."""
     built, packed, secs = [], '', pe.sections()
     names = {s['name'] for s in secs}
     if hit := next((p for n, p in _PACKERS.items() if n in names), ''): packed = f'section names of {hit}'
     ep = pe.pe.OPTIONAL_HEADER.AddressOfEntryPoint; n = len(pe.imports()); net = net_code.version(pe)
     home = next((s for s in secs if s['va'] <= ep < s['va'] + max(s['vsize'], s['rsize'])), None)
-    if not packed and net is None and not pe.mapped and ep and home and secs and n <= 20:
+    if not packed and net is None and getattr(pe.pe.OPTIONAL_HEADER, 'Subsystem', 0) != 1 and not pe.mapped and ep and home and secs and n <= 20:
         if home['entropy'] > 7.2: packed = f'starts in section {home["name"]!r} with entropy {home["entropy"]} and only {n} imports'
         elif home is not secs[0] and home['chars'] & 0x80000000: packed = f'starts in writable section {home["name"]!r} with only {n} imports'
     if net is not None: built.append(f'.NET program ({net or "version unknown"})')

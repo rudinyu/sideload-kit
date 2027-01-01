@@ -156,6 +156,7 @@ def ioc_rows(res: dict) -> list[dict]:
         rows.append(dict(indicator_type=t, indicator_value=v, package=pkg, source=src, handling='TLP:AMBER', note=note, found_in=found_in))
     for r in res['files']:
         if r.get('type') == 'unreadable': continue       # no hashes
+        if r.get('listing'): continue                    # made by slk: no such file exists elsewhere
         src = label(r)                                   # extracted files: 'name (<image>:<offset>)'
         kind = file_kind(r)
         add('sha256', r['sha256'], src, r.get('type', ''), kind); add('md5', r['md5'], src, r.get('type', ''), kind)

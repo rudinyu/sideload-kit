@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, capability, chm, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx, vdisk, volumes
+from . import archive, capability, chm, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx, vdisk, volumes, bundle
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
@@ -204,7 +204,7 @@ def _inside_dir(res: dict, r: dict, out: str, prefix: str) -> str:
     return d
 
 def _save_children(res: dict, r: dict, children: list[dict], out: str) -> list[tuple[dict, str, str]]:
-    """Write what a document or archive holds ([{name, data, offset, note}]) to out/in_<name>/files/ and triage each. Same return value as _extract_iso."""
+    """Write what a document or archive holds ([{name, data, offset, note}], with listing=True for a text that slk made itself) to out/in_<name>/files/ and triage each. Same return value as _extract_iso."""
     if not children: return []
     d = _inside_dir(res, r, out, 'in_'); os.makedirs(os.path.join(d, 'files'), exist_ok=True)
     got, taken = [], set()
@@ -214,7 +214,7 @@ def _save_children(res: dict, r: dict, children: list[dict], out: str) -> list[t
         taken.add(disk.lower()); p = os.path.join(d, 'files', disk)
         with open(p, 'wb') as f: f.write(c['data'])
         er = triage.triage_file(p, c['name'].rsplit('/', 1)[-1])
-        er.update(file=c['name'], origin=f'{c.get("volume") or r["file"]}:{c["offset"]:#x}', path=p, extracted_path=p, note=c.get('note', ''))
+        er.update(file=c['name'], origin=f'{c.get("volume") or r["file"]}:{c["offset"]:#x}', path=p, extracted_path=p, note=c.get('note', ''), **(dict(listing=True) if c.get('listing') else {}))
         got.append((er, p, d))
     return got
 
@@ -284,6 +284,7 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
             kept = a.pop('carried', []); inside, why = _unpack(path)
             if inside: r['flags'].append('packed with UPX; the original program was restored without running it and is analysed below')
             elif c['packed'] or why: r['flags'].append(f'PACKED: {c["packed"] or "UPX"}; {why or "slk does not unpack it"}, so most of the program was not seen')
+            b = bundle.analyze(PEImage(path)); c.setdefault('findings', []); c['findings'] += b['findings']; inside += b['children']
             r['flags'] += c['built']; inside += kept
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}'); return    # keep the other files
         return _save_children(res, r, inside, drv_out)

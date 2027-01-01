@@ -166,7 +166,7 @@ def lzx(src: bytes, window: int, size: int) -> bytes:
                 else: out += (out[-d:] * (n // d + 1))[:n]
             left -= len(out) - a0
             if left < 0: raise ValueError('damaged LZX data')
-        p = (p + 15) // 16 * 16
+        if kind != 3 or not left: p = (p + 15) // 16 * 16             # stored bytes run on across the boundary, even from an odd place
     return bytes(_e8(out[:size], e8size)) if e8 and e8size else bytes(out[:size])
 
 def _e8(d: bytearray, fsize: int) -> bytearray:

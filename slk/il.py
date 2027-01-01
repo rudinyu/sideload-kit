@@ -7,7 +7,7 @@ This is an interpreter in Python for a small, closed part of .NET. Nothing of th
     arguments of a call are known and the method called belongs to the program and returns a text or bytes, run() works it out.
 The entry point, Main, and the initializer of the module are never executed; the static constructor of a type only when a field of it is read."""
 from __future__ import annotations
-import struct
+import math, struct
 from bisect import bisect_right
 from .dotnet import Meta, body, walk
 
@@ -340,7 +340,7 @@ class Machine:
     def math(self, op: int, b, a):
         if isinstance(a, float) or isinstance(b, float):
             if op > 0x5D or op == 0x5C: raise Stop('instruction on real numbers')
-            return (a + b, a - b, a * b, a / b, 0, __import__('math').fmod(a, b))[op - 0x58]
+            return (a + b, a - b, a * b, a / b, 0, math.fmod(a, b))[op - 0x58]
         big = isinstance(a, Long) or isinstance(b, Long) and not 0x62 <= op <= 0x64; w = w64 if big else w32; un = lambda v: v & ((1 << 64) - 1 if big else 0xFFFFFFFF)
         if op == 0x61: self.mixed = True; return w(a ^ b)
         if op == 0x58: return w(a + b)

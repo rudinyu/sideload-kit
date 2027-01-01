@@ -113,7 +113,7 @@ def evidence(res: dict) -> dict[str, str]:
     opened = {f['source_file'] for f in res['families'] if not f.get('error')}
     out = {}
     for r in res['files']:
-        if r.get('type') == 'unreadable' or file_kind(r) == SIGNED: continue
+        if r.get('type') == 'unreadable' or r.get('listing') or file_kind(r) == SIGNED: continue
         fl = '; '.join(r['flags'])
         why = ('changed after signing' if file_kind(r) == TAMPERED else
                'side-loading template exports' if 'filler export names' in fl else
@@ -132,7 +132,7 @@ def hashes(res: dict, ev: dict[str, str]) -> tuple[list[dict], list[dict]]:
     go, held = {}, []
     def hold(r, src, kind, why): held.append(dict(type='sha256', value=r['sha256'], reason=why, source=src, found_in=kind))
     for r in res['files']:
-        if r.get('type') == 'unreadable': continue
+        if r.get('type') == 'unreadable' or r.get('listing'): continue
         h, kind = r['sha256'], file_kind(r)
         if h in ev: go.setdefault(h, dict(sha256=h, size=r['size'], name=os.path.basename(r['file']), why=ev[h]))
         else: hold(r, label(r), kind, 'signature matches: probably a genuine program the attacker borrowed' if kind == SIGNED else

@@ -22,8 +22,8 @@ def _table(lens: list[int]) -> tuple[list[int], int]:
 
 _FIXED = _table([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8), _table([5] * 32)
 
-def inflate(src: bytes, size: int | None = None, limit: int = MAX_OUT) -> bytes:
-    """Content of a Deflate64 stream, size bytes of it when given. Raises ValueError."""
+def inflate(src: bytes, size: int | None = None, limit: int = MAX_OUT, nsis: bool = False) -> bytes:
+    """Content of a Deflate64 stream, size bytes of it when given. nsis: plain Deflate as NSIS writes it, without the second length of stored blocks. Raises ValueError."""
     limit = limit if size is None else size
     if size is not None and size > MAX_OUT: raise ValueError('larger than the limit')
     out, p, end = bytearray(), 0, len(src) * 8; b = src + bytes(8)
@@ -36,7 +36,7 @@ def inflate(src: bytes, size: int | None = None, limit: int = MAX_OUT) -> bytes:
     while not last and (size is None or len(out) < size):
         last, kind = bits(1), bits(2)
         if kind == 0:
-            p = (p + 7) // 8 * 8; n = bits(16); bits(16); o = p >> 3
+            p = (p + 7) // 8 * 8; n = bits(16); nsis or bits(16); o = p >> 3
             if o + n > len(src): raise ValueError('cut short')
             out += src[o:o + n]; p += n * 8; continue
         if kind == 3: raise ValueError('damaged data')
@@ -56,7 +56,7 @@ def inflate(src: bytes, size: int | None = None, limit: int = MAX_OUT) -> bytes:
             if s < 256: out.append(s); continue
             if s == 256: break
             if s > 285: raise ValueError('damaged data')
-            n = _LB[s - 257] + bits(_LX[s - 257]); v = dt[int.from_bytes(b[p >> 3:(p >> 3) + 3], 'little') >> (p & 7) & dm]; p += v & 15
+            n = 258 if nsis and s == 285 else _LB[s - 257] + bits(_LX[s - 257]); v = dt[int.from_bytes(b[p >> 3:(p >> 3) + 3], 'little') >> (p & 7) & dm]; p += v & 15
             if not v: raise ValueError('damaged data')
             d = _DB[v >> 4] + bits(_DX[v >> 4])
             if d > len(out): raise ValueError('damaged data')
