@@ -15,9 +15,10 @@ PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE = ('PowerShell script', 'VBScript
 PY, SH, TEXT, DATA = 'Python script', 'shell script', 'text', 'data'
 SCRIPTS = (PS, VBS, JS, BAT, HTA, HTML, WSF, REG, URLFILE, PY, SH)
 CHM = 'compiled help (CHM)'
-UNOPENED = ('virtual disk (VHD)', 'virtual disk (VHDX)')      # recognised, but slk does not look inside
+VHD, VHDX, DISK = 'virtual disk (VHD)', 'virtual disk (VHDX)', 'disk image (FAT or NTFS)'
+UNOPENED = ('virtual disk (VMDK)', 'disk image (WIM)', 'disk image (macOS DMG)')      # recognised, but slk does not look inside
 _MAGIC = [(b'MZ', PE), (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', OLE), (b'L\0\0\0\x01\x14\x02\0', LNK), (b'{\\rt', RTF), (b"7z\xbc\xaf'\x1c", '7-Zip archive'), (b'Rar!\x1a\x07', 'RAR archive'),
-          (b'MSCF\0\0\0\0', 'CAB archive'), (b'\x1f\x8b\x08', 'gzip archive'), (b'\xfd7zXZ\0', 'xz archive'), (b'BZh', 'bzip2 archive'), (b'ITSF', 'compiled help (CHM)'), (b'conectix', 'virtual disk (VHD)'), (b'vhdxfile', 'virtual disk (VHDX)'),
+          (b'MSCF\0\0\0\0', 'CAB archive'), (b'\x1f\x8b\x08', 'gzip archive'), (b'\xfd7zXZ\0', 'xz archive'), (b'BZh', 'bzip2 archive'), (b'ITSF', 'compiled help (CHM)'), (b'conectix', 'virtual disk (VHD)'), (b'vhdxfile', 'virtual disk (VHDX)'), (b'KDMV', 'virtual disk (VMDK)'), (b'MSWIM\0\0\0', 'disk image (WIM)'),
           (bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3'), 'OneNote document'), (b'\x7fELF', 'Linux program (ELF)'),
           (b'\xcf\xfa\xed\xfe', 'macOS program (Mach-O)'), (b'\xca\xfe\xba\xbe', 'macOS program or Java class'), (b'\x89PNG\r\n', 'PNG image'), (b'\xff\xd8\xff', 'JPEG image'), (b'GIF8', 'GIF image')]
 _EXT = {'.ps1': PS, '.psm1': PS, '.psd1': PS, '.vbs': VBS, '.vbe': VBS, '.jse': JS, '.vba': VBS, '.bas': VBS, '.js': JS, '.mjs': JS, '.cjs': JS, '.bat': BAT, '.cmd': BAT, '.hta': HTA, '.htm': HTML, '.html': HTML, '.xhtml': HTML, '.svg': HTML,
@@ -40,6 +41,11 @@ def decode(raw: bytes) -> tuple[str, int, int] | None:
     if b'\0' in head or sum(c < 32 and c not in (9, 10, 12, 13) for c in head) > len(head) * .01: return None
     return raw[start:].decode('latin-1'), 1, start
 
+def _disk(raw: bytes) -> bool:
+    from . import vdisk
+    try: return bool(vdisk.partitions(vdisk.flat(raw)))
+    except ValueError: return False
+
 def identify(raw: bytes, name: str = '') -> str:
     """Format name; DATA when nothing fits. Bytes win over the name, except to tell one kind of text from another."""
     ext = os.path.splitext(name.lower().rstrip('_'))[1]
@@ -49,6 +55,9 @@ def identify(raw: bytes, name: str = '') -> str:
     for m, f in _MAGIC:
         if raw.startswith(m): return 'Windows installer (MSI)' if f == OLE and ext in ('.msi', '.msp') else f
     if iso9660.is_iso(raw): return ISO
+    if b'conectix' in (raw[-512:-504], raw[-511:-503]): return VHD
+    if raw[-512:-508] == b'koly': return 'disk image (macOS DMG)'
+    if raw[510:512] == b'\x55\xaa' and len(raw) >= 65536 and _disk(raw): return DISK
     if raw[257:262] == b'ustar': return 'tar archive'
     if b'%PDF-' in raw[:1024]: return PDF
     t = decode(raw)

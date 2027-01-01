@@ -31,6 +31,6 @@ def test_ordinary_names(fmt, name): assert ft.mismatch(fmt, name) == ''
 
 
 def test_triage_says_what_it_cannot_open(tmp_path, fx64):
-    (tmp_path / 'a.vhd').write_bytes(b'conectix' + bytes(50)); (tmp_path / 'scan.pdf').write_bytes(fx64.data)
-    r = triage.triage_file(str(tmp_path / 'a.vhd')); assert r['format'] == 'virtual disk (VHD)' and any('NOT OPENED' in f for f in r['flags'])
+    (tmp_path / 'a.vmdk').write_bytes(b'KDMV' + bytes(50)); (tmp_path / 'scan.pdf').write_bytes(fx64.data)
+    r = triage.triage_file(str(tmp_path / 'a.vmdk')); assert r['format'] == 'virtual disk (VMDK)' and any('NOT OPENED' in f for f in r['flags'])
     assert any('MISLEADING NAME' in f for f in triage.triage_file(str(tmp_path / 'scan.pdf'))['flags'])

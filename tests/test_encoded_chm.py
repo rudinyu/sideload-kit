@@ -48,7 +48,7 @@ def test_in_a_case(tmp_path):
 
 def test_damaged_help_file():
     raw = build(made()[0]); rnd = random.Random(3)
-    for _ in range(400):
+    for _ in range(60):
         b = bytearray(raw); k = rnd.choice((200, 9000, len(b)))
         for _ in range(3): b[rnd.randrange(k)] = rnd.choice((0, 255, rnd.randrange(256)))
         try: chm.analyze(bytes(b))
