@@ -28,6 +28,9 @@ out = run('analyze', '案例')
 assert 'http://fixture.example/c2' in out and '可疑.dll' in out
 if sys.platform != 'darwin': assert 'needs a Mac' in out
 assert os.path.isfile(os.path.join(d, 'out', '案例', 'report.md'))
+run('feed', os.path.join('out', '案例'), '-o', 'feed')
+assert os.path.isfile(os.path.join(d, 'feed', 'block-domain.txt'))
+run('scan', 'feed', '案例', code=2)                 # the fixture is no attack, so there is nothing to look for
 run('explain', os.path.join('out', '案例'), '--url', 'http://127.0.0.1:1', code=1)      # no model server there
 run('sig', os.path.join('案例', '可疑.dll'))
 run('sig', 'json.py', code=1)      # not a PE file: exit status must survive the restart

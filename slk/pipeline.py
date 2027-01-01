@@ -148,6 +148,7 @@ def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False,
     for path in case_files(paths):
         progress(os.path.basename(path))
         r = triage.triage_file(path)
+        r['path'] = path
         res['files'].append(r)
         try:
             if r.get('type') == 'data' and iso9660.is_iso(open(path, 'rb').read()):
@@ -180,7 +181,7 @@ def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]
         er['file'] = f['path']
         er['origin'] = f'{r["file"]}:{f["offset"]:#x}'
         er['image_offset'] = f['offset']
-        er['extracted_path'] = f['out_path']
+        er['path'] = er['extracted_path'] = f['out_path']
         out.append((er, f['out_path'], iso_out))
     return out
 

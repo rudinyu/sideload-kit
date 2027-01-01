@@ -97,11 +97,54 @@ An empty result does not mean the file is safe. It can be a family `slk` does no
 | File | Use |
 |---|---|
 | `report.md` | The full report, with the position of every finding |
-| `iocs.csv` | Hashes and addresses for blocking and searching. Copy values from here, not by hand. `found_in` says what kind of file each came from |
-| `rules.yar` | A draft YARA rule. Test it on clean files first |
+| `detect` folder | Rules and lists ready for scanners and firewalls: see step 4 |
+| `iocs.csv` | Every hash and address found, including harmless ones, so do not load it into a firewall. Copy values from here, not by hand. `found_in` says what kind of file each came from |
+| `rules.yar` | Draft YARA rules for analysts. They can match harmless programs; scan with `detect/scan.yar` instead |
 | Other folders | Unpacked payloads and pseudocode. Handle as malware |
 
-## 4. Let an AI do the follow-up (optional)
+## 4. Scan for it and block it
+
+`slk analyze` also writes a `detect` folder with files that scanners and firewalls can load.
+
+**Scan a computer or a shared folder.** This needs no other software. It only reports; it deletes nothing:
+
+```bash
+slk scan out/case1 /path/to/check
+```
+
+`FOUND` lines name the file and the rule that matched. ClamAV and YARA can use the same rules:
+
+```bash
+clamscan -d out/case1/detect/scan.yar -d out/case1/detect/clamav.hsb -r /path/to/check
+yara -r out/case1/detect/scan.yar /path/to/check
+```
+
+**Block the addresses.** The lists have one entry per line, the form that most firewalls import:
+
+| File | Use |
+|---|---|
+| `block-ip.txt`, `block-domain.txt`, `block-url.txt` | Firewall lists, for example a Palo Alto External Dynamic List, a FortiGate threat feed or an OPNsense alias; the domain list also suits DNS filters |
+| `suricata.rules` | Alerts for the same addresses in Suricata. They warn; they do not block |
+| `scan.yar` | YARA rules for the malware and its variants |
+| `clamav.hsb`, `sha256.txt` | Hashes of the exact files, for ClamAV, antivirus and EDR products |
+| `held-back.csv` | What was found but not listed, with the reason |
+
+Firewalls usually fetch a list from a web address, so put the files on a web server inside your network. Merge several cases into one
+folder first. Entries in `allow.txt`, one per line, are left out every time; a domain also covers its subdomains:
+
+```bash
+slk feed out/case1 out/case2 -o feed
+slk feed out/case1 out/case2 -o feed --allow allow.txt
+```
+
+- **Read `held-back.csv`.** `slk` lists only what it can tie to the attacker. Genuine signed programs, vendor domains, public services
+  and plain text addresses are held back. A real C2 address can be among them: check it, then add it to your firewall yourself.
+- **Alert first, block later.** Use the rules in report-only mode for a few days before you let a product delete files or cut connections.
+- **Addresses change owners.** Remove IP addresses after a few months unless you still see them in use.
+- **This does not replace antivirus.** The rules find the cases you analysed and close variants, nothing else. They do not look inside
+  ZIP files, and `slk scan` does not open disk images.
+
+## 5. Let an AI do the follow-up (optional)
 
 `slk` includes a guide for AI agents. Install it once:
 
@@ -118,9 +161,9 @@ GitHub Copilot. The second is for Claude Code. Then open a new chat and ask:
 If the agent does not pick up the guide, tell it: "run `slk skill` and follow it". AI can make mistakes, so compare
 the addresses in its answer with `iocs.csv` before you block anything. What the agent reads is sent to its provider.
 
-To keep the case on your own computer, use a local model instead: see step 6.
+To keep the case on your own computer, use a local model instead: see step 7.
 
-## 5. Look deeper (optional)
+## 6. Look deeper (optional)
 
 Decompiling turns a function into readable pseudocode. It runs in an offline virtual machine and needs a Mac with
 Apple silicon. On Windows and Linux this one step is skipped, and everything else works. Set it up once:
@@ -146,7 +189,7 @@ slk xrefs out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x14003e130
 
 Run `slk --help` for the other commands.
 
-## 6. Explain a case with a model on your computer (optional)
+## 7. Explain a case with a model on your computer (optional)
 
 `slk explain` asks a small local model to put a finished analysis in plain words. Nothing leaves the computer. It needs
 [Ollama](https://ollama.com); start the Ollama app, or run this and leave the window open:
@@ -215,8 +258,9 @@ uv tool uninstall sideload-kit
 | Message | What to do |
 |---|---|
 | `UNREADABLE, NOT ANALYSED` | Antivirus probably blocked the file. Work in an isolated virtual machine and exclude one sample folder there. Do not turn protection off on a work computer |
-| `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 5 |
+| `Skipped: decompilation (...)` | The sandbox is not ready. The rest of the result is valid. See step 6 |
 | `is not a PE file` | That command takes an EXE or DLL. Use `slk analyze` for images and data files |
+| `... has no detection files` | The folder comes from an older version. Run `slk analyze` on the samples again |
 | `several inputs are named ...` | Two files share a name. Analyze them separately |
 | `exists and differs; use --force` | An older or edited guide is installed. Add `--force` to replace it |
 | `no model server at ...` | Start Ollama, then run `slk explain` again. Everything else in `slk` works without it |

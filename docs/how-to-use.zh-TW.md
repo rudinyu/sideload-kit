@@ -95,11 +95,53 @@ Network
 | 檔案 | 用途 |
 |---|---|
 | `report.md` | 完整報告，每項發現都附上位置 |
-| `iocs.csv` | 雜湊值和位址，用來封鎖和搜尋。請從這裡複製，不要手動輸入。`found_in` 欄寫明每一筆來自哪一種檔案 |
-| `rules.yar` | YARA 規則草稿，使用前先用正常檔案測試 |
+| `detect` 資料夾 | 可以直接給掃毒軟體和防火牆使用的規則和清單，請看步驟 4 |
+| `iocs.csv` | 找到的所有雜湊值和位址，也包含無害的，所以不要整份匯入防火牆。請從這裡複製，不要手動輸入。`found_in` 欄寫明每一筆來自哪一種檔案 |
+| `rules.yar` | 給分析人員參考的 YARA 草稿，可能誤中正常程式。掃描請改用 `detect/scan.yar` |
 | 其他資料夾 | 解出來的惡意程式和虛擬碼，請當成惡意程式處理 |
 
-## 4. 讓 AI 接手追查（選用）
+## 4. 掃描與封鎖
+
+`slk analyze` 也會產生 `detect` 資料夾，裡面的檔案可以直接給掃毒軟體和防火牆使用。
+
+**掃描電腦或共用資料夾。** 不需要其他軟體。它只會回報，不會刪除任何檔案：
+
+```bash
+slk scan out/case1 /path/to/check
+```
+
+`FOUND` 後面是檔案名稱和符合的規則。ClamAV 和 YARA 也能用同一組規則：
+
+```bash
+clamscan -d out/case1/detect/scan.yar -d out/case1/detect/clamav.hsb -r /path/to/check
+yara -r out/case1/detect/scan.yar /path/to/check
+```
+
+**封鎖位址。** 清單每行一筆，是多數防火牆可以匯入的格式：
+
+| 檔案 | 用途 |
+|---|---|
+| `block-ip.txt`, `block-domain.txt`, `block-url.txt` | 防火牆封鎖清單，例如 Palo Alto 的 External Dynamic List、FortiGate 的 threat feed、OPNsense 的 alias。網域清單也適合 DNS 過濾 |
+| `suricata.rules` | 給 Suricata 用的警示規則，針對同一批位址。只會警示，不會封鎖 |
+| `scan.yar` | YARA 規則，可以抓到惡意程式和它的變種 |
+| `clamav.hsb`, `sha256.txt` | 檔案本身的雜湊值，給 ClamAV、防毒軟體和 EDR 使用 |
+| `held-back.csv` | 有找到但沒有列入的項目，附上原因 |
+
+防火牆通常會從一個網址定時抓清單，所以請把檔案放在內部的網頁伺服器上。有好幾個案件時，先合併成一個資料夾。
+寫在 `allow.txt` 裡的項目每次都會排除，一行一個，寫網域時也包含它的子網域：
+
+```bash
+slk feed out/case1 out/case2 -o feed
+slk feed out/case1 out/case2 -o feed --allow allow.txt
+```
+
+- **請看 `held-back.csv`。** `slk` 只列出能確定和攻擊者有關的項目。真正的簽章程式、原廠網域、公共服務和明文位址都會保留不列。
+  真正的 C2 也可能在裡面，請查證後再自己加進防火牆。
+- **先警示，再封鎖。** 先用只回報的模式觀察幾天，再讓產品自動刪檔或斷線。
+- **IP 會換主人。** 幾個月後如果沒有再看到連線，就把它移除。
+- **這不能取代防毒軟體。** 規則只能找到你分析過的案件和相近的變種。它不會檢查 ZIP 裡面的檔案，`slk scan` 也不會打開映像檔。
+
+## 5. 讓 AI 接手追查（選用）
 
 `slk` 內附一份給 AI 看的指引，安裝一次就好：
 
@@ -116,9 +158,9 @@ slk skill --install ~/.claude/skills
 如果 AI 沒有使用這份指引，就跟它說：「執行 `slk skill` 並照著做」。AI 可能出錯，封鎖任何位址之前，
 請先和 `iocs.csv` 核對。另外，AI 讀到的內容會傳給它的服務商。
 
-不想讓案件資料離開這台電腦，可以改用本機模型，請看步驟 6。
+不想讓案件資料離開這台電腦，可以改用本機模型，請看步驟 7。
 
-## 5. 深入分析（選用）
+## 6. 深入分析（選用）
 
 反編譯可以把函式轉成看得懂的虛擬碼。它在離線的虛擬機裡執行，需要 Apple 晶片的 Mac。
 在 Windows 和 Linux 上只會略過這一步，其他功能都能用。只要設定一次：
@@ -144,7 +186,7 @@ slk xrefs out/teniodl/teniodl_db/blob3_pe_4841.pe_ 0x14003e130
 
 其他指令請看 `slk --help`。
 
-## 6. 用自己電腦上的模型說明案件（選用）
+## 7. 用自己電腦上的模型說明案件（選用）
 
 `slk explain` 會請本機的小模型把分析結果寫成白話說明，資料不會離開這台電腦。它需要 [Ollama](https://ollama.com)。
 請先開啟 Ollama 應用程式，或執行下面這行並讓視窗開著：
@@ -213,8 +255,9 @@ uv tool uninstall sideload-kit
 | 訊息 | 怎麼處理 |
 |---|---|
 | `UNREADABLE, NOT ANALYSED` | 檔案可能被防毒軟體擋住。請在隔離的虛擬機裡操作，只排除一個樣本資料夾。不要在工作用的電腦上關閉防護 |
-| `Skipped: decompilation (...)` | 沙箱還沒準備好，其他結果仍然有效。請看步驟 5 |
+| `Skipped: decompilation (...)` | 沙箱還沒準備好，其他結果仍然有效。請看步驟 6 |
 | `is not a PE file` | 這個指令只接受 EXE 或 DLL。映像檔和資料檔請用 `slk analyze` |
+| `... has no detection files` | 這個資料夾是舊版產生的，請對樣本重新執行 `slk analyze` |
 | `several inputs are named ...` | 有兩個檔案同名，請分開分析 |
 | `exists and differs; use --force` | 已裝了較舊或改過的指引，加上 `--force` 可以覆蓋 |
 | `no model server at ...` | 啟動 Ollama 再執行一次 `slk explain`。`slk` 的其他功能不需要它 |

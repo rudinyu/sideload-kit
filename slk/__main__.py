@@ -1,6 +1,8 @@
 """CLI:  slk <cmd> ...   (from a checkout: python3 -I slk-cli.py <cmd> ...)
 
   analyze PATH [PATH..]      START HERE: files, a folder or a disk image -> all steps below, summary + report
+  scan OUT_DIR PATH [PATH..] look for the files of an analysed case on this computer (reads only, deletes nothing)
+  feed OUT_DIR [..] -o DIR   merge the scan rules and block lists of several cases into one folder
   explain OUT_DIR            optional: a model on this computer (Ollama) explains a finished analysis in plain words
   triage DIR|FILE            classify files (host / side-load DLL / container), signatures, flags
   sig FILE                   Authenticode check only
@@ -23,7 +25,7 @@ winsafe.harden()                    # before capstone and unicorn load their DLL
 from . import __version__, families
 import pefile
 from .pe_load import PEImage
-from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea, skill, iso9660
+from . import triage, authenticode, apihash, crypto_id, strings_x, carve, report, disasm, pipeline, container, yara_gen, rea, skill, iso9660, detect, scan
 
 def analyze(paths: list[str], out: str | None, fast: bool) -> None:
     """Everything slk can do for the given inputs, then a summary on stdout. Progress goes to stderr.
@@ -40,9 +42,26 @@ def analyze(paths: list[str], out: str | None, fast: bool) -> None:
             except rea.SandboxError as ex: skipped = f'decompilation ({ex})'
             else: say('decompiling loader functions in the sandbox'); pipeline.decompile_case(res)
         md, cs = report.write_report(res, out)
+        det = detect.write(res, out)
     print(report.summary(res))
     if skipped: print('\nSkipped: ' + skipped)
-    print(f'\nReport: {md}\nIOCs:   {cs}\nYARA:   {os.path.join(out, "rules.yar")}')
+    print(f'\nReport: {md}\nIOCs:   {cs}\nYARA:   {os.path.join(out, "rules.yar")} (draft)')
+    print(f'\nFor scanners and firewalls: {det["dir"]}\n  {detect.describe(det)}')
+
+def scan_files(rules_dir: str, paths: list[str]) -> int:
+    """Print every file under paths that matches the case; exit status like clamscan: 0 nothing found, 1 found, 2 not all was read."""
+    try:
+        d = detect.find(rules_dir); y = os.path.join(d, 'scan.yar')
+        rules = scan.load(open(y, encoding='utf-8').read()) if os.path.isfile(y) else []
+    except ValueError as ex: print(f'scan: {ex}', file=sys.stderr); return 2
+    hashes = set(open(os.path.join(d, 'sha256.txt'), encoding='utf-8').read().split())
+    if not rules and not hashes: print('scan: this case has no rules and no hashes to look for', file=sys.stderr); return 2
+    failed, count, found = [], [0], 0
+    for p, hits in scan.scan(paths, rules, hashes, failed, count):
+        found += 1; print(f'FOUND {rea.clean(p)}: {", ".join(hits)}', flush=True)
+    for f in failed: print(f'NOT READ {rea.clean(f)}', file=sys.stderr)
+    print(f'{count[0]} files read, {found} found' + (f', {len(failed)} could not be read' if failed else ''))
+    return 1 if found else 2 if failed else 0
 
 def main():
     ap = argparse.ArgumentParser(prog='slk', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -50,6 +69,9 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('analyze'); s.add_argument('paths', nargs='+', metavar='PATH'); s.add_argument('-o', '--out', help='output folder (default out/<name>)')
     s.add_argument('--fast', action='store_true', help='skip the slow steps: emulated stack strings and decompilation')
+    s = sub.add_parser('scan'); s.add_argument('case_out', metavar='OUT_DIR', help='output folder of slk analyze or slk feed'); s.add_argument('paths', nargs='+', metavar='PATH')
+    s = sub.add_parser('feed'); s.add_argument('cases', nargs='+', metavar='OUT_DIR'); s.add_argument('-o', '--out', required=True)
+    s.add_argument('--allow', metavar='FILE', help='text file: addresses, hashes and rule names to leave out, one per line')
     s = sub.add_parser('explain'); s.add_argument('case_out', metavar='OUT_DIR', help='output folder of slk analyze'); s.add_argument('--model', help='default: the only model installed')
     s.add_argument('--lang', choices=['en', 'zh-TW'], default='en'); s.add_argument('--url', help='Ollama address on this computer (default http://127.0.0.1:11434)')
     s.add_argument('--ctx', type=int, default=32768, metavar='N', help='largest context to ask for, in tokens (default 32768)'); s.add_argument('--timeout', type=float, default=600, metavar='SECONDS')
@@ -75,6 +97,13 @@ def main():
         except pefile.PEFormatError as ex:
             raise SystemExit(f'{a.cmd}: {a.file} is not a PE file ({str(ex).strip(chr(39))}). For disk images and containers use `slk analyze`.')
     if a.cmd == 'analyze': analyze(a.paths, a.out, a.fast)
+    elif a.cmd == 'scan': raise SystemExit(scan_files(a.case_out, a.paths))
+    elif a.cmd == 'feed':
+        try:
+            allow = {l.strip().lower() for l in open(a.allow, encoding='utf-8-sig') if l.strip() and l[0] != '#'} if a.allow else set()
+            n = detect.merge(a.cases, a.out, allow)
+        except (ValueError, OSError) as ex: raise SystemExit(f'feed: {ex}')
+        print(f'{n["dir"]}: {detect.describe(n)}')
     elif a.cmd == 'explain':
         from . import explain                      # only here: nothing else in slk opens a connection
         try: path, page, bad = explain.explain(a.case_out, a.model, a.lang, a.url or explain.URL, a.ctx, a.timeout, lambda m: print(m, file=sys.stderr, flush=True))
@@ -123,9 +152,9 @@ def main():
             except rea.SandboxError as ex: raise SystemExit(f'report --decompile: {ex}')
         res = pipeline.run_case(a.case_dir, a.out, emu_strings=a.emu_strings)
         if a.decompile: pipeline.decompile_case(res, a.decompile)
-        md, cs = report.write_report(res, a.out)
+        md, cs = report.write_report(res, a.out); det = detect.write(res, a.out)
         if a.json: print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
-        print('wrote', md, 'and', cs, 'and', os.path.join(a.out, 'rules.yar'))
+        print('wrote', md, 'and', cs, 'and', os.path.join(a.out, 'rules.yar'), 'and', det['dir'])
     elif a.cmd == 'decompile':
         try: fns = rea.decompile(load(), a.va, a.timeout)
         except (rea.SandboxError, ValueError) as ex: raise SystemExit(f'decompile: {ex}')

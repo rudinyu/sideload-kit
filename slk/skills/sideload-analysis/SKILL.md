@@ -1,6 +1,6 @@
 ---
 name: sideload-analysis
-description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, ISO/IMG phishing attachments, tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config or a YARA draft, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
+description: Analyze suspicious Windows files offline with the `slk` command (sideload-kit) - DLL side-loading chains, a signed EXE shipped with an odd DLL and a .bin/.db/.dat payload, ISO/IMG phishing attachments, tampered signatures, API hashing, encrypted payload containers. Use whenever someone asks whether such a file, folder or disk image is malicious, wants its C2, IOCs, config, YARA rules or a firewall block list, wants to scan a computer for it, wants a suspicious DLL explained or decompiled, or mentions slk or sideload-kit, even if they do not say "side-loading". Static analysis only; samples are never run.
 license: MIT
 compatibility: Needs a shell and the slk command (Python 3.11+, Windows, macOS or Linux). Decompilation also needs macOS on Apple silicon.
 ---
@@ -126,5 +126,21 @@ Answer in the user's language, conclusion first. Scale the length to the questio
 
 `ai_explanation.md`, if present, was written by a small local model (`slk explain`). Do not use it as evidence.
 
-Name a malware family only if the evidence supports it, and say what that evidence is. `rules.yar` is a draft:
-it must be tested against clean files before use.
+Name a malware family only if the evidence supports it, and say what that evidence is.
+
+## 5. Scan and block
+
+`out/CASE/detect/` holds files for scanners and firewalls. Use these, not `iocs.csv` (lists harmless values too) or `rules.yar` (a draft
+that matches harmless programs).
+
+| Need | Use |
+|---|---|
+| Look for the malware on this computer | `slk scan out/CASE PATH`; status 0 nothing, 1 found, 2 not all was read. It changes nothing |
+| YARA, ClamAV, EDR | `scan.yar`, `clamav.hsb`, `sha256.txt` |
+| Firewall, DNS filter, Suricata | `block-ip.txt`, `block-domain.txt`, `block-url.txt`, `suricata.rules` |
+| One set for several cases | `slk feed out/CASE1 out/CASE2 -o feed` |
+
+- **Always read `held-back.csv` and tell the user what is in it.** It can contain the real C2, for example one stored as plain text. Say which
+  entries you would block and why, and let the user decide.
+- Loading a list into a firewall, deleting a found file or adding a held-back value affects other people: do it only when the user asks.
+- A scan that finds nothing means only that these cases were not found.

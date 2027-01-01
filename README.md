@@ -40,10 +40,27 @@ slk analyze samples/case1/ -o out/case1/       # default output: out/<name>/
 slk analyze samples/case1/ --fast              # skip emulated stack strings and decompilation
 ```
 It runs every step below, prints the findings worth reading first (flagged files, network indicators, names
-left by the author, anything that failed) and writes `report.md`, `iocs.csv` and `rules.yar`. Expect about a
+left by the author, anything that failed) and writes `report.md`, `iocs.csv`, `rules.yar` and [`detect/`](#scan-and-block). Expect about a
 minute per case. Decompilation needs `slk build-sandbox` once; without it that step is skipped and the
 summary says so. An address in the summary is a lead, not a verdict: legitimate host files carry their
 vendor's domains too, so check the source given next to it.
+
+## Scan and block
+`OUT/detect/` holds what scanners and firewalls can load: `scan.yar` (YARA and ClamAV), `clamav.hsb`, `sha256.txt`, `block-ip.txt`,
+`block-domain.txt`, `block-url.txt`, `suricata.rules`. How to use each: [step 4 of the guide](docs/how-to-use.md#4-scan-for-it-and-block-it).
+```
+slk scan out/case1 /path/to/check              # needs no scanner; reads only. Exit status: 0 nothing, 1 found, 2 not all was read
+slk feed out/case1 out/case2 -o feed           # one folder for several cases; --allow FILE leaves entries out
+```
+* **Holds back by default**: a value is listed only if its origin ties it to the attacker (decrypted config, string built on the stack
+  of a payload or unsigned file, XOR-hidden URL). Genuine signed files, vendor domains, public services, private addresses and plain text go to
+  `held-back.csv` with the reason. A C2 address stored as plain text is therefore held back too: read that file.
+* **Values are untrusted**: each one must parse as a domain, IPv4 address or URL before it is written, so a sample cannot add lines or rules.
+* **Rules cover variants**: API-hash loops, export name template, unpacking stub, and two or more of PDB path, C2 code (addresses masked) and config
+  strings. Every rule must match its own sample or it is not written.
+* **Tested** with YARA 4.5, ClamAV 1.5.5 and Suricata 8.0.9. On 19,759 clean Windows programs (CrossOver, .NET, Office parts) the rules
+  from the two cases above matched none; rules from one Rainmeter build found the loader and container of another. The block lists follow the
+  vendors' documented formats but were not loaded into a real firewall.
 
 ## Use it from any AI agent
 The repo ships a guide that teaches an AI agent to run `slk`, follow up on the results, and report what is
@@ -64,7 +81,7 @@ An installed copy does not update itself: after `uv tool upgrade`, run `slk skil
 ### Or a model on your own computer
 `slk explain out/case1/ [--model NAME] [--lang zh-TW]` asks a local [Ollama](https://ollama.com) model to put a finished
 analysis in plain words and writes `out/case1/ai_explanation.md`. It is optional; no other command uses a model.
-Setup, including a `.gguf` file you already have: [step 6 of the guide](docs/how-to-use.md#6-explain-a-case-with-a-model-on-your-computer-optional).
+Setup, including a `.gguf` file you already have: [step 7 of the guide](docs/how-to-use.md#7-explain-a-case-with-a-model-on-your-computer-optional).
 * **Stays local**: it connects only to `127.0.0.1`, `::1` or `localhost`, ignores proxy settings, follows no redirects, and
   refuses Ollama's cloud models. Whatever listens on that port gets the report, so do not forward it to another machine.
 * **The model decides nothing**: the indicator table and the open points on the page are written by `slk`. Values in the model's text that are not in
@@ -96,6 +113,8 @@ slk/iso9660.py        M7  pure-Python ISO 9660 reader (PVD + Joliet): list/extra
 slk/pipeline.py       M8  run_case(): the whole chain over a case directory → one result dict
 slk/report.py         M8  report.md (4 tables) + iocs.csv + rules.yar writers
 slk/explain.py        M8  optional: a local model explains a finished report; the only module that opens a connection
+slk/detect.py         M8  detect/: scan rules, hashes, block lists; decides what is safe to list
+slk/scan.py           M8  matches those rules and hashes against files, without YARA
 slk/yara_gen.py       M8  YARA draft rules from apihash seed/cmp sites and crypto fingerprints
 slk/ports.py          M4  C2 port: constant stored beside a stack-string host, only if its users reach htons/connect
 slk/rea.py            M9  optional: Ghidra pseudocode via REA, only inside an offline throw-away VM
@@ -142,7 +161,7 @@ by the container's bytes) → strings on every input, carved and dumped PE, and 
   inside the certificate table are skipped (CA URLs), so data hidden there is not reported.
 * `rules.yar` — DRAFT YARA: one `_apihash` rule per PE from the actual `mov reg, seed … cmp reg, target`
   bytes (≤ 20 resolved sites, each commented with the API name and RVAs) and one `_crypto` rule from
-  the rotation amounts and cipher constants. Prune before deploying; no YARA compiler is required.
+  the rotation amounts and cipher constants. The `_crypto` rules match harmless programs that use the same cipher: for scanning use `detect/scan.yar`.
 Family drivers expose `analyze(container_path, out_dir) -> dict` for this; their `main()` is a thin wrapper.
 
 A disk image in the case directory (`.img`/`.iso`, ISO 9660 `CD001` at 0x8001) is opened by
@@ -221,6 +240,8 @@ unhandled API; give every finding an RVA so someone else can check it.
   (an ISO inside an ISO) are extracted but not opened again.
 * `report --decompile` picks functions by resolved API-hash sites, so PEs without any are skipped; use
   `decompile FILE VA` for those. On x86, pass the function's start address (there is no `.pdata`).
+* `detect/` has YARA rules only for the evidence named under [Scan and block](#scan-and-block). A sample without any gets no rule, and no hash if
+  nothing ties it to an attack. `slk scan` does not open archives or disk images.
 * `rules.yar` is validated by a self-check of the emitted subset, not by a YARA compiler.
 * `tools/build_api_names.py` needs a copy of Windows binaries; the repo ships only the hand-kept list.
 

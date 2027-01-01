@@ -1,6 +1,6 @@
 """docs/how-to-use*.md: both languages show the same commands, and those commands parse."""
 import os, re
-from slk import __main__ as cli, explain, rea, skill
+from slk import __main__ as cli, detect, explain, rea, skill
 import pytest
 
 DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'docs')
@@ -14,11 +14,12 @@ def test_both_languages_match():
     assert re.findall(r'^\| (`[^|]+`) \|', EN, re.M) == re.findall(r'^\| (`[^|]+`) \|', ZH, re.M)
 
 
-def test_commands_parse(monkeypatch):
+def test_commands_parse(monkeypatch, tmp_path):
     """Every documented slk command gets past argparse; the work itself is stubbed out."""
+    monkeypatch.chdir(tmp_path); (tmp_path / 'allow.txt').write_text('')
     class Ran(Exception): pass
     def ran(*a, **k): raise Ran
-    for obj, name in ((cli, 'analyze'), (cli, 'PEImage'), (skill, 'install'), (explain, 'explain'), (rea, 'build_image')): monkeypatch.setattr(obj, name, ran)
+    for obj, name in ((cli, 'analyze'), (cli, 'scan_files'), (detect, 'merge'), (cli, 'PEImage'), (skill, 'install'), (explain, 'explain'), (rea, 'build_image')): monkeypatch.setattr(obj, name, ran)
     cmds = [l.split()[1:] for b in blocks(EN) for l in b.splitlines() if l.startswith('slk ')]
     assert len(cmds) >= 10
     for c in cmds:
