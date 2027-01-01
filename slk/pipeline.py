@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, capability, filetype, lnk, office, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
+from . import archive, capability, suspicion, filetype, lnk, office, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
@@ -155,6 +155,7 @@ def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False,
         r = triage.triage_file(path)
         r['path'] = path
         _take(res, r, path, out_dir, emu_strings, names, progress, 0)
+    suspicion.assess(res)
     return res
 
 def _take(res: dict, r: dict, path: str, out: str, emu_strings: bool, names: set, progress, depth: int) -> None:

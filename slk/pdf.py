@@ -97,9 +97,9 @@ def analyze(raw: bytes) -> dict:
                 if s and re.match(rb'(?i)https?://|ftp://', u := _string(s)): urls.setdefault(u.decode('latin-1').strip(), o['offset'])
         if re.search(rb'/S\s*/JavaScript|/JS\b', h):
             js = None if locked else value(h, rb'JS')
+            if js and js[:2] == b'\xfe\xff': js = js[2:].decode('utf-16be', 'replace').encode('latin-1', 'replace')
             say('contains a script', 'medium', o, (js or b'')[:200].decode('latin-1'))
             if js:
-                if js[:2] == b'\xfe\xff': js = js[2:].decode('utf-16be', 'replace').encode('latin-1', 'replace')
                 a = script_x.analyze(js, ft.JS, where=f'script in the object at file offset {o["offset"]:#x}, offset')
                 res['iocs'] += [dict(i, offset=o['offset']) for i in a['iocs']]; res['children'] += [dict(c, offset=o['offset']) for c in a['children']]; res['text'] = (res['text'] or '') + f'\n// === script at {o["offset"]:#x} ===\n' + (a['text'] or js.decode('latin-1'))
                 if m := re.search(rb'exportDataObject|util\.printf|Collab\.|getAnnots|media\.newPlayer|unescape\s*\(|app\.launchURL|submitForm', js): say('script uses functions that exploits and droppers use', 'medium', o, m[0].decode())

@@ -40,6 +40,9 @@ def triage_file(path, name=None):
     rec['compile_time'] = pe.compile_time().isoformat()
     rec['imphash'] = pe.imphash(); rec['sections'] = pe.sections(); rec['version'] = pe.version_info()
     rec['signature'] = authenticode.check(pe)
+    dirs, cert = pe.pe.OPTIONAL_HEADER.DATA_DIRECTORY, pe.security_dir()[0]
+    rec['at'] = dict(signature=f'signature at file offset {cert:#x}' if cert else 'no signature', exports=f'export table RVA {dirs[0].VirtualAddress:#x}', imports=f'import table RVA {dirs[1].VirtualAddress:#x}',
+                     entry=f'entry point RVA {pe.pe.OPTIONAL_HEADER.AddressOfEntryPoint:#x}')
     imps = pe.imports(); rec['import_count'] = len(imps)
     nonsys = sorted({i['dll'] for i in imps if not is_system(i['dll'])})
     byord = [f"{i['dll']}!#{i['ordinal']}" for i in imps if i['name'] is None and not is_system(i['dll'])]

@@ -140,7 +140,7 @@ def config_rows(res: dict) -> list[dict]:
     for d in res.get('docs', []):
         for i in d['iocs']:
             rows.append(dict(kind=i['kind'], value=i['value'], source=f'{label(d)} {i.get("where", "file offset")} {i["offset"]:#x}', how=i['how'],
-                             found_in=HIDDEN if i['how'] == 'decoded' else DOC if d['format'] in DOC_FORMATS else DATA))
+                             level=d.get('level', ''), found_in=HIDDEN if i['how'] == 'decoded' else DOC if d['format'] in DOC_FORMATS else DATA))
     seen, uniq = set(), []
     for r in rows:
         key = (r['kind'], r['value'], r['source'])
@@ -199,6 +199,11 @@ def summary(res: dict) -> str:
     """The findings worth reading first, for the terminal: flagged files, network indicators, names left
     by the author, and everything that failed. Control characters from the sample are removed."""
     out = [f'{res["case"]}: {len(res["files"])} files, {len(res["derived"])} PE files unpacked']
+    from . import suspicion
+    firsts = {r['file']: r for r in reversed(suspicion.rows(res))}
+    for lv in (suspicion.HIGH, suspicion.MEDIUM, suspicion.UNKNOWN, suspicion.LOW, suspicion.NONE):
+        here = [r for r in firsts.values() if r['level'] == lv][::-1]
+        if here: out += ['', f'Suspicion: {lv}'] + [f'  {r["file"]}' + (f': {r["reason"]} ({r["where"]})' if r['reason'] != '-' else '') for r in here[:20]] + ([f'  and {len(here) - 20} more'] if len(here) > 20 else [])
     flagged = [f'  {label(r)}: {"; ".join(r["flags"])}' for r in res['files'] if r['flags']]
     if flagged: out += ['', 'Flagged files'] + flagged
     rows = config_rows(res)
@@ -220,9 +225,12 @@ def summary(res: dict) -> str:
     return '\n'.join(rea.clean(l) for l in out)
 
 def report_md(res: dict) -> str:
+    from . import suspicion
     dec = decompiled_table(res)
     return '\n'.join([
         f'# sideload-kit report: {res["case"]}', '', f'case dir: `{res["case_dir"]}`  \noutput: `{res["out_dir"]}`', '',
+        '## How suspicious', '', md_table(suspicion.rows(res), ['file', 'level', 'reason', 'strength', 'where']), '',
+        "'nothing found' does not mean safe: slk runs nothing and knows only the signs it looks for. 'not judged' means that part of the file could not be examined.", '',
         '## 1. Files', '', files_table(res), '',
         '## 2. Loader API sequence (apihash seed/cmp sites)', '', api_sequence(res),
         '## 3. Decryption stages', '', stages_table(res), '',

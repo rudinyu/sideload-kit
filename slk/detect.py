@@ -19,6 +19,7 @@ from . import authenticode, disasm, pipeline, scan
 from .pe_load import PEImage
 from .report import CONFIG, PAYLOAD, SIGNED, TAMPERED, UNCHECKED, UNSIGNED, config_rows, file_kind, label, rel
 from .scan import Rule, Str
+from .suspicion import HIGH, MIN_SITES
 from .yara_gen import ident
 
 DIR = 'detect'
@@ -26,7 +27,7 @@ LISTS = ('sha256.txt', 'block-ip.txt', 'block-domain.txt', 'block-url.txt')     
 OPTIONAL = ('scan.yar', 'clamav.hsb', 'suricata.rules')                            # only when there is content
 HELD = 'held-back.csv'
 HELD_COLS = ['type', 'value', 'reason', 'source', 'found_in']
-MIN_SITES, MAX_SITES, MAX_GAP = 4, 20, 128      # API-hash sites for a rule; distance of a seed/compare pair
+MAX_SITES, MAX_GAP = 20, 128                    # API-hash sites for a rule; distance of a seed/compare pair
 MIN_CODE, MAX_CODE, STUB = 32, 160, 128         # bytes
 
 # Public services: many unrelated people depend on them, so an automatic block does more harm than good.
@@ -72,8 +73,11 @@ def clean(kind: str, value: str) -> tuple[str | None, str]:
     if _under(d, RESERVED): return None, 'reserved name, used in tests'
     return (None, 'public service: a block would hit other users') if _under(d, SHARED) else (d, '')
 
-def not_proven(kind: str, how: str, found_in: str) -> str:
-    """Why this origin does not show that the attacker uses the address; '' when it does."""
+def not_proven(kind: str, how: str, found_in: str, level: str = '') -> str:
+    """Why this origin does not show that the attacker uses the address; '' when it does. level: how suspicious the script or document is."""
+    if how in ('decoded', 'download'):                       # hidden on purpose, or given to a download command
+        if kind != 'url': return 'only part of an address, read from a script or document'
+        return '' if level == HIGH else 'used by a script or document that is not rated high'
     if found_in == CONFIG or found_in in (PAYLOAD, UNSIGNED) and how == 'stack': return ''
     if how == 'xor':
         if kind == 'url' and found_in in (PAYLOAD, UNSIGNED, TAMPERED): return ''
@@ -91,7 +95,7 @@ def network(res: dict) -> tuple[dict[str, list[str]], list[dict]]:
         if kind not in go: continue
         if kind == 'ipv4': v = v.split(':')[0]
         ok, why = clean(kind, v)
-        why = why or not_proven(kind, r['how'], r['found_in'])
+        why = why or not_proven(kind, r['how'], r['found_in'], r.get('level', ''))
         if why: held.append(dict(type=kind, value=v, reason=why, source=r['source'], found_in=r['found_in'])); continue
         go[kind].add(ok)
         if kind == 'url':                          # DNS filters and plain firewalls cannot match a URL
@@ -113,7 +117,8 @@ def evidence(res: dict) -> dict[str, str]:
                'side-loading template exports' if 'filler export names' in fl else
                f'finds {sites[r["sha256"]]} APIs by hash' if sites.get(r['sha256'], 0) >= MIN_SITES else
                'encrypted container that slk unpacked' if label(r) in opened else
-               'machine code followed by a packed payload' if 'starts with x64 code' in fl else '')
+               'machine code followed by a packed payload' if 'starts with x64 code' in fl else
+               r['suspicion']['reasons'][0]['what'][:100] if r.get('suspicion', {}).get('level') == HIGH else '')
         if why: out[r['sha256']] = why
     for r in res['files']:
         n = sum(f['sha256'] in out for f in r.get('iso_files', []))
