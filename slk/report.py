@@ -118,6 +118,7 @@ def config_rows(res: dict) -> list[dict]:
     (file+offset/RVA), how."""
     rows = []
     kinds = {r['sha256']: file_kind(r) for r in res['files'] if r.get('sha256')}
+    levels = {r['sha256']: r['suspicion']['level'] for r in res['files'] if r.get('sha256') and 'suspicion' in r}
     unpacked = {id(d['analysis']) for d in res['derived'] if 'analysis' in d}
     for f in res['families']:
         p = f.get('parsed')
@@ -134,9 +135,10 @@ def config_rows(res: dict) -> list[dict]:
             if 'section' in i: loc = f'{i["section"]}+{i["offset"]:#x} (RVA {i["rva"]:#x}, xor {i["key"]:#x})'
             elif i['kind'] == 'port':
                 rows.append(dict(kind='port', value=i['value'], source=f'{name} constant at {i["va"]:x} in fn {i["host_fn"]:x}', how=port_note(i), found_in=where)); continue
+            elif i['how'] in ('revealed', 'joined', 'download'): loc = f'.NET code at RVA {i["rva"]:#x}'
             elif 'va' in i: loc = f'stack string in fn {i["va"]:x}'
             else: loc = f'file offset {i["offset"]:#x}'
-            rows.append(dict(kind=i['kind'], value=i['value'], source=f'{name} {loc}', how=i['how'], found_in=where))
+            rows.append(dict(kind=i['kind'], value=i['value'], source=f'{name} {loc}', how=i['how'], level=levels.get(a['sha256'], ''), found_in=where))
     for d in res.get('docs', []):
         for i in d['iocs']:
             rows.append(dict(kind=i['kind'], value=i['value'], source=f'{label(d)} {i.get("where", "file offset")} {i["offset"]:#x}', how=i['how'],

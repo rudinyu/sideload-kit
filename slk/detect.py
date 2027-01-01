@@ -77,11 +77,12 @@ def not_proven(kind: str, how: str, found_in: str, level: str = '') -> str:
     """Why this origin does not show that the attacker uses the address; '' when it does. level: how suspicious the script or document is."""
     if how in ('decoded', 'download'):                       # hidden on purpose, or given to a download command
         if kind != 'url': return 'only part of an address, read from a script or document'
-        return '' if level == HIGH else 'used by a script or document that is not rated high'
-    if found_in == CONFIG or found_in in (PAYLOAD, UNSIGNED) and how == 'stack': return ''
+        return '' if level == HIGH else 'used by a file that is not rated high'
+    if found_in == CONFIG or found_in in (PAYLOAD, UNSIGNED) and how in ('stack', 'revealed'): return ''
     if how == 'xor':
         if kind == 'url' and found_in in (PAYLOAD, UNSIGNED, TAMPERED): return ''
         return 'short text found by trying XOR keys can be chance'
+    if how == 'joined': return 'put together in the code of a program: may belong to a library'
     if found_in == TAMPERED: return "file was changed after signing: may be the vendor's own address"
     if found_in in (SIGNED, UNCHECKED): return "signed file: may be the vendor's own address"
     return 'plain text in the file: may belong to a library or a document'
@@ -101,7 +102,8 @@ def network(res: dict) -> tuple[dict[str, list[str]], list[dict]]:
         if kind == 'url':                          # DNS filters and plain firewalls cannot match a URL
             host = re.split('[:/]', ok)[0]; k = 'ipv4' if host.replace('.', '').isdigit() else 'domain'
             if clean(k, host)[0]: go[k].add(host)
-    return {k: sorted(v) for k, v in go.items()}, held
+    listed = set().union(*go.values())                         # the same address can be proven in one place and not in another
+    return {k: sorted(v) for k, v in go.items()}, [h for h in held if h['type'] not in go or clean(h['type'], h['value'])[0] not in listed]
 
 
 # --- which files may be called malicious ----------------------------------------------------

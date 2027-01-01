@@ -5,7 +5,8 @@ reached in three ways: the import table, a name kept as text for GetProcAddress,
 Also: packers, self-made installers and scripts turned into programs, .NET.
 """
 from __future__ import annotations
-import re, struct
+import re
+from . import dotnet as net_code
 from .pe_load import PEImage
 
 _G = lambda s: frozenset(s.split())
@@ -55,7 +56,8 @@ def reachable(pe: PEImage, by_hash: dict[str, int]) -> dict[str, tuple[str, int,
 _PLACE = {'hash': 'looked up by hash at RVA', 'import': 'import table RVA', 'text': 'name in text at RVA'}
 
 def analyze(pe: PEImage, by_hash: dict[str, int]) -> dict:
-    """{findings: [{what, strength, where, seen}] like script_x.analyze, built: [text], packed: why or ''}. Offsets are RVAs."""
+    """{findings: [{what, strength, where, seen}] like script_x.analyze, built: [text], packed: why or ''}, and for .NET also dotnet, iocs and children
+    (dotnet.analyze). Offsets are RVAs."""
     have, out = reachable(pe, by_hash), []
     for what, lvl, groups in RULES:
         got = [next((n for w in ('hash', 'import', 'text') for n in sorted(g) if n in have and have[n][0] == w), None) for g in groups]
@@ -69,8 +71,13 @@ def analyze(pe: PEImage, by_hash: dict[str, int]) -> dict:
         m = pat.search(pe.img)
         places = [(m.start(), m)] if m else [(2 * w.start() + odd, w) for odd in (0, 1) if (w := pat.search(wide[odd]))]
         if places: out.append(dict(what=what, strength=lvl, where=f'text at RVA {places[0][0]:#x}', seen=places[0][1][0].decode('latin-1')[:100]))
-    built, packed = make(pe)
-    return dict(findings=out, built=built, packed=packed)
+    built, packed = make(pe); res = dict(findings=out, built=built, packed=packed)
+    try: extra = net_code.analyze(pe)
+    except ValueError as ex: extra = None; res['packed'] = f'.NET code that cannot be read: {ex}'
+    if extra:
+        out += extra.pop('findings'); res['children'], res['iocs'], res['dotnet'] = extra.pop('children'), extra.pop('iocs'), extra
+        if extra['protector']: res['packed'] = f'.NET code protected with {extra["protector"]}'
+    return res
 
 _PACKERS = {'UPX0': 'UPX', 'UPX1': 'UPX', '.vmp0': 'VMProtect', '.vmp1': 'VMProtect', '.vmp2': 'VMProtect', '.themida': 'Themida', '.winlice': 'WinLicense', '.aspack': 'ASPack', '.adata': 'ASPack', '.MPRESS1': 'MPRESS', '.MPRESS2': 'MPRESS',
             '.petite': 'Petite', '.nsp0': 'NsPack', '.nsp1': 'NsPack', '.enigma1': 'Enigma', '.enigma2': 'Enigma', 'PEC2': 'PECompact', 'pec1': 'PECompact', '.boom': 'The Boomerang', '.ccg': 'CCG', '.y0da': 'yoda', 'FSG!': 'FSG', '.svkp': 'SVKP', '.taz': 'PESpin'}
@@ -81,7 +88,7 @@ def make(pe: PEImage) -> tuple[list[str], str]:
     built, packed, secs = [], '', pe.sections()
     names = {s['name'] for s in secs}
     if hit := next((p for n, p in _PACKERS.items() if n in names), ''): packed = f'section names of {hit}'
-    ep = pe.pe.OPTIONAL_HEADER.AddressOfEntryPoint; n = len(pe.imports()); net = dotnet(pe)
+    ep = pe.pe.OPTIONAL_HEADER.AddressOfEntryPoint; n = len(pe.imports()); net = net_code.version(pe)
     home = next((s for s in secs if s['va'] <= ep < s['va'] + max(s['vsize'], s['rsize'])), None)
     if not packed and net is None and not pe.mapped and ep and home and secs and n <= 20:
         if home['entropy'] > 7.2: packed = f'starts in section {home["name"]!r} with entropy {home["entropy"]} and only {n} imports'
@@ -96,14 +103,3 @@ def make(pe: PEImage) -> tuple[list[str], str]:
     else:
         if len(tail) > 65536: built.append(f'{len(tail)} bytes of other data after the program (file offset {end:#x})')
     return built, packed
-
-def dotnet(pe: PEImage) -> str | None:
-    """Runtime version text of a .NET program, '' when unreadable, None for other programs."""
-    d = pe.pe.OPTIONAL_HEADER.DATA_DIRECTORY
-    if len(d) < 15 or not d[14].VirtualAddress or d[14].Size < 72: return None
-    h = pe.read(d[14].VirtualAddress, 16)
-    if len(h) < 16: return ''
-    root = pe.read(struct.unpack_from('<I', h, 8)[0], 280)
-    if root[:4] != b'BSJB': return ''
-    n, = struct.unpack_from('<I', root, 12)
-    return root[16:16 + min(n, 255)].split(b'\0')[0].decode('latin-1')

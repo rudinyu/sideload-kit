@@ -94,6 +94,8 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
     rec['api_sites'] = sorted(sites, key=lambda s: s['va'])
     try: rec['capability'] = capability.analyze(pe, {n: s['rva'] for s in rec['api_sites'] for ns in s['resolved'].values() for n in ns})
     except Exception as ex: rec['capability_error'] = f'capabilities not judged: {type(ex).__name__}: {ex}'     # keep everything else
+    cap = rec.get('capability', {}); carried, hid = cap.pop('children', []), cap.pop('iocs', [])
+    if carried: rec['carried'] = carried                           # bytes: the caller takes them out
     strs = []
     for sec in ('.rdata', '.data'):
         s = pe.section(sec)
@@ -117,6 +119,7 @@ def analyze_pe(path: str, mapped: bool = False, base: int | None = None, emu_str
     rec['strings'] = strs
     rec['iocs'] = [dict(kind=k, value=v, **{x: s[x] for x in ('section', 'offset', 'rva', 'va', 'key') if x in s},
                         how=s['kind']) for s in strs for k, v in iocs_in(s['text'])]
+    rec['iocs'] += hid
     try: rec['iocs'] += _c2_ports(pe, rec['iocs'])
     except Exception as ex: rec['port_error'] = f'port search failed: {type(ex).__name__}: {ex}'     # keep everything else
     return rec
@@ -253,10 +256,10 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
             a = dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file']))
             res['pe_analysis'].append(a); c = a.get('capability') or dict(packed='', built=[])
             if a.get('capability_error'): r['flags'].append('ANALYSIS FAILED: ' + a['capability_error'])
-            inside, why = _unpack(path)
+            kept = a.pop('carried', []); inside, why = _unpack(path)
             if inside: r['flags'].append('packed with UPX; the original program was restored without running it and is analysed below')
             elif c['packed'] or why: r['flags'].append(f'PACKED: {c["packed"] or "UPX"}; {why or "slk does not unpack it"}, so most of the program was not seen')
-            r['flags'] += [b + ('; slk does not read .NET code' if b.startswith('.NET') else '') for b in c['built']]
+            r['flags'] += c['built']; inside += kept
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}'); return    # keep the other files
         return _save_children(res, r, inside, drv_out)
     if r.get('format') in filetype.SCRIPTS or r.get('format') in READERS or r.get('format') == filetype.TEXT:
@@ -288,6 +291,7 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
         try: d['analysis'] = analyze_pe(d['path'], mapped=d.get('mapped', False), base=d.get('base'),
                                         emu_strings=emu_strings, names=names)
         except Exception as ex: d['error'] = str(ex)
+        if n := len(d.get('analysis', {}).pop('carried', [])): d['analysis']['capability']['findings'].append(dict(what=f'NOT OPENED: {n} files carried by this program', strength='', where='', seen=''))
         res['derived'].append(d)
 
 def c2_functions(a: dict, limit: int = 4) -> list[dict]:

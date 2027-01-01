@@ -16,7 +16,7 @@ MIN_SITES = 4                     # API-hash sites that cannot be chance
 # no ordinary file does these
 _DECISIVE = {'hides an address and runs or downloads programs', 'opening the document starts a macro that runs or downloads programs', 'hides its command behind more text than Windows shows', 'runs hidden, encoded PowerShell', 'has a field that runs a command (DDE)',
              'builds a hidden file in the browser (HTML smuggling)', 'deletes backup copies', 'starts a program', 'has a hidden Excel 4.0 macro sheet', 'starts its object as soon as it is opened'}
-_UNSEEN = ('UNREADABLE', 'ANALYSIS FAILED', 'NOT OPENED', 'PACKED', '.NET program', 'encrypted/compressed container')
+_UNSEEN = ('UNREADABLE', 'ANALYSIS FAILED', 'NOT OPENED', 'PACKED', 'encrypted/compressed container')
 _TRICK = ('double extension', 'reverse the text', 'long gap')
 _FLAGS = (                        # start of a triage flag, strength, place
     ('SIGNED BUT TAMPERED', STRONG, 'signature'), ('filler export names', DECISIVE, 'exports'), ('starts with x64 code', STRONG, ''), ('trampoline host', WEAK, 'imports'), ('export module name', WEAK, 'exports'),
@@ -36,7 +36,7 @@ def _program(a: dict, signed: bool) -> list[dict]:
     """Reasons from the static pass over one program."""
     out, sites = [], [s for s in a['api_sites'] if s['resolved']]
     if sites: out.append(dict(what=f'finds {len(sites)} Windows functions by hash instead of by name', strength=DECISIVE if len(sites) >= MIN_SITES else MID, where=f'first at RVA {sites[0]["rva"]:#x}'))
-    hidden = [i for i in a['iocs'] if i['how'] == 'stack' and i['kind'] in ('url', 'domain', 'ipv4') or i['how'] == 'xor' and i['kind'] == 'url']
+    hidden = [i for i in a['iocs'] if i['how'] == 'stack' and i['kind'] in ('url', 'domain', 'ipv4') or i['how'] in ('xor', 'revealed') and i['kind'] == 'url']
     if hidden and not signed: out.append(dict(what=f'hides an address from plain reading: {hidden[0]["value"]}', strength=STRONG, where=f'RVA {hidden[0]["rva"]:#x}'))
     return out + _findings((a.get('capability') or {}).get('findings', []), signed)
 

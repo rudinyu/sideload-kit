@@ -1,7 +1,7 @@
 """slk/capability.py on stand-in images: groups of functions, the three ways to reach them, packers, .NET."""
 import struct, types
 import pytest
-from slk import capability as c, pipeline, report
+from slk import capability as c, dotnet, pipeline, report
 
 
 class Img:
@@ -63,7 +63,7 @@ def test_packed(img, part): p = c.make(img)[1]; assert part in p and bool(p) == 
 
 def test_dotnet_and_wrappers():
     meta = b'BSJB' + bytes(8) + struct.pack('<I', 12) + b'v4.0.30319\0\0'; cor = struct.pack('<IHHII', 72, 2, 5, 0x3000 + 72, 100).ljust(72, b'\0')
-    assert c.make(Img(text=cor + meta, com=True))[0] == ['.NET program (v4.0.30319)'] and c.dotnet(Img(text=bytes(200), com=True)) == '' and c.dotnet(Img()) is None
+    assert c.make(Img(text=cor + meta, com=True))[0] == ['.NET program (v4.0.30319)'] and dotnet.version(Img(text=bytes(200), com=True)) == '' and dotnet.version(Img()) is None
     assert 'PyInstaller' in c.make(Img(tail=b'x' * 2000 + b'MEI\x0c\x0b\x0a\x0b\x0e'))[0][0] and 'AutoIt' in c.make(Img(tail=b'AU3!EA06' + b'x' * 2000))[0][0]
     assert 'other data after' in c.make(Img(tail=b'x' * 70000))[0][0] and not c.make(Img(tail=b'x' * 100))[0]
 
@@ -71,6 +71,6 @@ def test_dotnet_and_wrappers():
 def test_in_the_report(tmp_path, fx64_path, monkeypatch):
     monkeypatch.setattr(c, 'analyze', lambda pe, h: dict(findings=[dict(what=W, strength='strong', where='import table RVA 0x10', seen='x')], built=['.NET program (v4)'], packed='section names of UPX'))
     res = pipeline.run_case(fx64_path, str(tmp_path / 'o')); md = report.report_md(res)
-    assert W in md and 'PACKED: section names of UPX' in md and 'does not read .NET code' in md
+    assert W in md and 'PACKED: section names of UPX' in md and '.NET program (v4)' in md
     def boom(pe, h): raise RuntimeError('x')
     monkeypatch.setattr(c, 'analyze', boom); res = pipeline.run_case(fx64_path, str(tmp_path / 'p')); assert res['pe_analysis'][0]['iocs'] is not None and any('capabilities not judged' in f for f in res['files'][0]['flags'])

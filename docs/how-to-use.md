@@ -95,7 +95,7 @@ Network
 | `medium` | One strong sign or several weaker ones. Ordinary installers, Excel add-ins and PDF forms get this too, and so does a genuine program used to start a bad DLL |
 | `low` | A weak sign. Common in ordinary files |
 | `nothing found` | None of the signs `slk` knows. **It does not mean safe** |
-| `not judged` | Part of the file could not be read: packed, encrypted, a .NET program or an unsupported format |
+| `not judged` | Part of the file could not be read: packed, encrypted or an unsupported format |
 
 Use `found_in`, shown in the brackets above and as the last column of `iocs.csv`, to decide what to check first:
 

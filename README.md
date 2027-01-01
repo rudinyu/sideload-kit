@@ -57,13 +57,14 @@ vendor's domains too, so check the source given next to it.
 | OneNote (`.one`) | Attached files, and whether one of them is a program or script |
 | Word, Excel, PowerPoint (old and new), RTF | Macro source, what starts by itself, templates and objects loaded from elsewhere, DDE, Excel 4.0 sheets, embedded files |
 | PDF | Links, scripts, actions that start by themselves, attached files |
-| EXE, DLL | Signature, API hashing, what the imports make possible (injection, keystrokes, ...), packer, .NET, and the steps below |
+| EXE, DLL | Signature, API hashing, what the imports make possible (injection, keystrokes, ...), packer, and the steps below |
+| .NET programs | What every method calls, texts it hides (base64, reversed, joined), addresses it downloads from, files carried as resources. Texts that the program decrypts with its own code are not recovered |
 
 CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**. Nor are PPMd and Deflate64 compression in 7-Zip and RAR, RAR files older than
 version 2.9, Quantum cabinets, and archives split over several files. The archive readers are Python code of this project, because a damaged archive must not
 reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum. Programs packed with UPX are restored
-without running them. Other packers (VMProtect, Themida, ...) cannot be undone that way and are only named. .NET code is not read. The report says so for
-each file.
+without running them. Other packers (VMProtect, Themida, ...) cannot be undone that way and are only named, and so is
+.NET code behind a protector (ConfuserEx, .NET Reactor, ...).
 
 **How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and
 stands at the top of `slk/suspicion.py`. `nothing found` is not "safe". Measured on files shipped with ordinary software: of 4,366 scripts
