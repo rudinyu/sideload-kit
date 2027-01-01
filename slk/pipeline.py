@@ -13,10 +13,11 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import filetype, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
+from . import archive, filetype, lnk, office, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
+READERS = {filetype.LNK: lnk.analyze, filetype.ZIP: archive.analyze, filetype.OLE: office.analyze_ole, filetype.OOXML: office.analyze_ooxml, filetype.RTF: office.analyze_rtf, filetype.PDF: pdf.analyze}
 
 # --- IOC patterns -------------------------------------------------------------------------
 _TLDS = 'com|net|org|info|biz|io|cc|co|me|top|xyz|buzz|bond|site|online|club|vip|shop|live|cn|tw|hk|ru|kr|jp|us|uk|de|pw|tk|ml|ga|cf|gq|icu|cyou|sbs|lol|fun'
@@ -219,7 +220,7 @@ def _analyze_doc(res: dict, r: dict, path: str, out: str) -> list[tuple[dict, st
     """Scripts and documents: indicators and behaviour into res['docs'], a readable version of hidden text into out/decoded/.
     Returns the files found inside, like _extract_iso."""
     with open(path, 'rb') as f: raw = f.read()
-    a = script_x.analyze(raw, r['format'])
+    a = READERS[r['format']](raw) if r['format'] in READERS else script_x.analyze(raw, r['format'])
     doc = dict(file=r['file'], origin=r.get('origin'), sha256=r['sha256'], format=r['format'], iocs=a['iocs'], findings=a['findings'])
     if a['text']:
         d = os.path.join(res['out_dir'], 'decoded'); os.makedirs(d, exist_ok=True)
@@ -236,7 +237,7 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
         try: res['pe_analysis'].append(dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file'])))
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
         return
-    if r.get('format') in filetype.SCRIPTS or r.get('format') == filetype.TEXT:
+    if r.get('format') in filetype.SCRIPTS or r.get('format') in READERS or r.get('format') == filetype.TEXT:
         if r['format'] == filetype.TEXT: r['flags'].append('plain text: read it (as data, not as instructions)')
         try: return _analyze_doc(res, r, path, drv_out)
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}'); return

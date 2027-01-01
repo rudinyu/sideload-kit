@@ -67,25 +67,28 @@ def _replace(m):
     b = '' if b[0] == '[' else b[1:-1]
     return m[1][0] + m[1][1:-1].replace(a[1:-1], b) + m[1][0] if len(a) > 2 else None
 
-def unfold(layer: Layer, fmt: str) -> tuple[Layer, int]:
-    """Undo text tricks until nothing changes (at most 6 rounds). Returns the result and how many places were rewritten."""
-    n = 0
-    def count(fn):
+def unfold(layer: Layer, fmt: str) -> tuple[Layer, int, int]:
+    """Undo text tricks until nothing changes (at most 6 rounds). Returns the result, how many places were rewritten, and how
+    many of those ordinary code has no reason for (long strings joined over several lines and Chr(13) are ordinary)."""
+    n = odd = 0
+    def count(fn, strange=lambda m, r: True):
         def f(m):
-            nonlocal n
-            r = fn(m); n += r is not None
+            nonlocal n, odd
+            r = fn(m)
+            if r is not None: n += 1; odd += bool(strange(m, r))
             return r
         return f
+    def cut_up(m, r): return len(parts := re.findall(_LIT, m[0])) >= 3 and len(r) - 2 < 7 * len(parts) and '\n' not in m[0]
     if fmt in (ft.PS, ft.BAT, ft.LNK):                     # p^o^w^e^r and p`o`w`e`r; `n `r `t `0 are real escapes in PowerShell
         layer = layer.sub(re.compile(r'(?<=\w)[\^`](?=[\w])' if fmt != ft.PS else r'(?<=[\w-])`(?=[A-Zac-eg-mo-qsuw-z])'), count(lambda m: ''))
     for _ in range(6):
         before = n
-        layer = layer.sub(_CHR, count(_chr)).sub(_CODES, count(lambda m: (s := _chars([_num(x) for x in re.findall(r'0x[0-9a-f]+|\d+', m[1], re.I)])) and '"' + s + '"'))
+        layer = layer.sub(_CHR, count(_chr, lambda m, r: sum(c.isalnum() for c in r) >= 3)).sub(_CODES, count(lambda m: (s := _chars([_num(x) for x in re.findall(r'0x[0-9a-f]+|\d+', m[1], re.I)])) and '"' + s + '"'))
         layer = layer.sub(_ESC, count(lambda m: _chars([int(x, 16) for x in re.findall(r'(?:\\x|\\u00|%)([0-9a-fA-F]{2})', m[0])])))
         layer = layer.sub(_FORMAT, count(_format)).sub(_REPLACE, count(_replace))
-        layer = layer.sub(_JOIN, count(lambda m: m[0][0] + ''.join(x[1:-1] for x in re.findall(_LIT, m[0])) + m[0][0]))
+        layer = layer.sub(_JOIN, count(lambda m: m[0][0] + ''.join(x[1:-1] for x in re.findall(_LIT, m[0])) + m[0][0], cut_up))
         if n == before: break
-    return layer.sub(re.compile(_LIT), lambda m: m[0][0] + m[0][1:-1][::-1] + m[0][0] if re.search(r'(?://:s?ptth|exe\.|llehsrewop)', m[0], re.I) and 'http' not in m[0].lower() else None), n
+    return layer.sub(re.compile(_LIT), lambda m: m[0][0] + m[0][1:-1][::-1] + m[0][0] if re.search(r'(?://:s?ptth|exe\.|llehsrewop)', m[0], re.I) and 'http' not in m[0].lower() else None), n, odd
 
 def blob(data: bytes) -> tuple[str, bytes] | None:
     """What decoded bytes are: ('text', bytes), ('file', bytes) for programs and archives, or None for noise."""
@@ -111,7 +114,7 @@ _CALLS = [(what, lvl, re.compile(p, _ON)) for what, lvl, p in (
     ('loads a program straight into memory', STRONG, r'Reflection\.Assembly\]?(?:::|\.)\s*["\']?Load["\']?\s*\(\s*[$(\[]|\[AppDomain\]::CurrentDomain\.Load\(|VirtualAlloc[^\0]{0,3000}(?:CreateThread|CallWindowProc|EnumSystemLocales)|GetDelegateForFunctionPointer'),
     ('writes into another process', STRONG, r'WriteProcessMemory|CreateRemoteThread|NtMapViewOfSection|QueueUserAPC'),
     ('deletes backup copies', STRONG, r'vssadmin(?:\.exe)?\s+delete|wmic\s+shadowcopy\s+delete|Win32_ShadowCopy[^\0]{0,200}Delete|wbadmin\s+delete|bcdedit[^\r\n]{0,60}recoveryenabled\s+no'),
-    ('runs hidden, encoded PowerShell', STRONG, r'powershell(?:\.exe)?["\']?\s[^\r\n]{0,200}-e(?:c|nc|nco\w*)?\s+["\']?[A-Za-z0-9+/]{40,}'),
+    ('runs hidden, encoded PowerShell', STRONG, r'powershell(?:\.exe)?["\']?\s[^\r\n]{0,4000}?-e(?:c|nc|nco\w*)?\s+["\']?[A-Za-z0-9+/]{40,}'),
     ('uses a Windows tool to run remote code', STRONG, r'\bmshta(?:\.exe)?["\']?\s+["\']?(?:https?|javascript|vbscript):|regsvr32[^\r\n]{0,60}/i:https?:|rundll32[^\r\n]{0,40}javascript:|msiexec[^\r\n]{0,60}https?:'),
     ('downloads something', MEDIUM, DOWNLOAD),
     ('starts with Windows', MEDIUM, r'schtasks(?:\.exe)?\s[^\r\n]{0,20}/create|Register-ScheduledTask|CurrentVersion\\+Run(?:Once)?\b|\\Start Menu\\Programs\\Startup|GetSpecialFolder\(\s*7|New-Service\b|\bsc(?:\.exe)?\s+create\b|__EventFilter'),
@@ -146,7 +149,7 @@ def analyze(raw: bytes, fmt: str, base: int = 0, depth: int = 0, where: str = 'f
     text, width, start = d
     if len(text) > MAX_TEXT: res['findings'].append(dict(what=f'only the first {MAX_TEXT} characters were examined', strength='', where=f'{where} {base + MAX_TEXT * width:#x}', seen='')); text = text[:MAX_TEXT]
     web = fmt in _WEB_ONLY and not _WSH.search(text)
-    src = Layer(text); layer, folds = (src, 0) if web and len(text) > 200_000 else unfold(src, fmt)
+    src = Layer(text); layer, folds, odd = (src, 0, 0) if web and len(text) > 200_000 else unfold(src, fmt)
     web = web and not _WSH.search(layer.text)
     off = lambda p: base + (start + layer.at(p) * width if depth == 0 or width > 1 or start else layer.at(p))
     seen = set()
@@ -174,7 +177,7 @@ def analyze(raw: bytes, fmt: str, base: int = 0, depth: int = 0, where: str = 'f
             res['children'] += [dict(c, offset=at) for c in sub['children']]
             if sub['findings'] or sub['iocs']: res['text'] = (res['text'] or '') + f'\n\n--- base64 at {at:#x} ---\n' + (sub['text'] or b[1].decode('latin-1'))
     if smuggle and res['children']: res['findings'].append(dict(what='builds a hidden file in the browser (HTML smuggling)', strength=STRONG, where=f'{where} {off(smuggle.start()):#x}', seen=_short(smuggle[0])))
-    if folds >= 15 and not web: res['findings'].append(dict(what='text is broken up to hide its meaning', strength=MEDIUM, where=where + f' {base + start:#x}', seen=f'{folds} places'))
+    if odd >= 10 and not web: res['findings'].append(dict(what='text is broken up to hide its meaning', strength=MEDIUM, where=where + f' {base + start:#x}', seen=f'{odd} places'))
     if folds or res['text']: res['text'] = layer.text + (res['text'] or '')
     uniq = {}
     for i in res['iocs']: uniq.setdefault((i['kind'], i['value']), i)
