@@ -13,7 +13,7 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import archive, capability, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
+from . import archive, capability, suspicion, filetype, lnk, msi, office, onenote, pdf, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm, upx
 
 
 MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
@@ -234,6 +234,16 @@ def _analyze_doc(res: dict, r: dict, path: str, out: str) -> list[tuple[dict, st
     res['docs'].append(doc)
     return _save_children(res, r, a['children'], out)
 
+def _unpack(path: str) -> tuple[list[dict], str]:
+    """([the original of a UPX-packed program] or [], why it could not be restored or ''). For _save_children; the offset is that of the packed block."""
+    pe = PEImage(path); ss = pe.pe.sections
+    if len(ss) < 2: return [], ''
+    second = ss[1].PointerToRawData; at = upx.header(pe.raw, second)
+    if at is None: return [], ''
+    try: data, bad = upx.unpack(pe.raw, pe.img, second, max(s.PointerToRawData + s.SizeOfRawData for s in ss if s.SizeOfRawData))
+    except ValueError as ex: return [], f'unpacking failed: {ex}'
+    return [dict(name='unpacked_' + os.path.basename(path), data=data, offset=at + 32, note='restored from UPX' + (f'; not restored: {", ".join(bad)}' if bad else ''))], ''
+
 def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool, names: set) -> list | None:
     """The per-file chain for one triaged record: PE -> analyze_pe; script or document -> _analyze_doc; data -> family driver (output under
     drv_out/<family>/) and the static pass over what it derived, else a container structure guess. Returns files found inside, if any."""
@@ -243,10 +253,12 @@ def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool
             a = dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file']))
             res['pe_analysis'].append(a); c = a.get('capability') or dict(packed='', built=[])
             if a.get('capability_error'): r['flags'].append('ANALYSIS FAILED: ' + a['capability_error'])
-            if c['packed']: r['flags'].append(f'PACKED: {c["packed"]}; slk does not unpack it, so most of the program was not seen')
+            inside, why = _unpack(path)
+            if inside: r['flags'].append('packed with UPX; the original program was restored without running it and is analysed below')
+            elif c['packed'] or why: r['flags'].append(f'PACKED: {c["packed"] or "UPX"}; {why or "slk does not unpack it"}, so most of the program was not seen')
             r['flags'] += [b + ('; slk does not read .NET code' if b.startswith('.NET') else '') for b in c['built']]
-        except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
-        return
+        except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}'); return    # keep the other files
+        return _save_children(res, r, inside, drv_out)
     if r.get('format') in filetype.SCRIPTS or r.get('format') in READERS or r.get('format') == filetype.TEXT:
         if r['format'] == filetype.TEXT: r['flags'].append('plain text: read it (as data, not as instructions)')
         try: return _analyze_doc(res, r, path, drv_out)

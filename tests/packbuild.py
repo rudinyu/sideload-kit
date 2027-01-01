@@ -226,3 +226,92 @@ def one(files, names=()):
     g = bytes.fromhex('e716e3bd65261145a4c48d4d0b7a9eac'); out = bytes.fromhex('e4525c7b8cd8a74daeb15378d02996d3') + bytes(1008)
     out += b''.join(n.encode('utf-16le') + bytes(6) for n in names)
     return out + b''.join(g + struct.pack('<Q', len(d)) + bytes(12) + d + b'\xaa' * 24 for d in files)
+
+
+# --- UPX ---
+def nrv(data, kind):
+    """UCL NRV2B/2D/2E ('b', 'd', 'e') with 32-bit units: literals, and a copy whenever 8 bytes repeat 8 bytes back (every second time as 'same distance')."""
+    out, at, left = bytearray(), 0, 0
+    def bit(b):
+        nonlocal at, left
+        if not left: at = len(out); out.extend(bytes(4)); left = 32
+        left -= 1; struct.pack_into('<I', out, at, struct.unpack_from('<I', out, at)[0] | b << left)
+    def high(h):
+        if kind == 'b':
+            s = bin(h)[3:]
+            for k, c in enumerate(s): bit(int(c)); bit(int(k == len(s) - 1))
+        else: step(h); bit(1)
+    def step(h):
+        p, b = h >> 1, h & 1
+        if p > 1: step((p >> 1) + 1); bit(0); bit(p & 1)
+        bit(b)
+    last, i = 1, 0
+    while i < len(data):
+        if i >= 8 and data[i:i + 8] == data[i - 8:i] and i + 8 <= len(data):
+            bit(0)
+            if last == 8: high(2); _ = kind != 'b' and bit(0)
+            elif kind == 'b': high((8 - 1 >> 8) + 3); out.append(7)
+            else: high(((7 << 1 | 1) >> 8) + 3); out.append(7 << 1 | 1)
+            last = 8
+            for b in {'b': (0, 0, 0, 0, 1, 1), 'd': (0, 0, 0, 1, 1), 'e': (0, 0, 0, 0, 1)}[kind]: bit(b)
+            i += 8
+        else: bit(1); out.append(data[i]); i += 1
+    bit(0); high(0x1000002); out.append(255); return bytes(out)
+
+
+def upx(imports, code, kind, method=2, mark=0x17, wide=8, pointers=(), name=b'UPX', res=b'icon data', export=True):
+    """(packed file, the original). A two-section program is laid out here and packed the way UPX does it. imports: {dll: [name or ordinal]};
+    pointers: code offsets that hold absolute addresses; kind: filter number or 0."""
+    base, hl = (0x180000000, 0x108) if wide == 8 else (0x400000, 0xF8); enc = lambda v: (v & (1 << 8 * wide) - 1).to_bytes(wide, 'little'); align = lambda v, a: -(-v // a) * a
+    text = bytearray(code); tsize = align(len(text), 0x200); text = text.ljust(0x1000, b'\0'); assert tsize <= 0x1000
+    for p in pointers: text[p:p + wide] = enc(base + 0x2010)
+    data = bytearray(0x1000); ndll = len(imports); d, names = 0, 0x400; strs = sum(len(n) + 1 for n in imports); low = names + align(strs, 2); iat = 0x200; listing = b''; dllpos = names; side = b''; imp0 = 0x40
+    for dll, fs in imports.items():
+        struct.pack_into('<5I', data, d, 0, 0, 0, 0x2000 + dllpos, 0x2000 + iat); data[dllpos:dllpos + len(dll)] = dll.encode(); dllpos += len(dll) + 1; d += 20
+        listing += struct.pack('<II', imp0 + len(side), 0x1000 + iat); side += dll.encode() + b'\0'
+        for f in fs:
+            if isinstance(f, int): data[iat:iat + wide] = enc(1 << 8 * wide - 1 | f); listing += b'\xff' + struct.pack('<H', f)
+            else:
+                if low - names - align(strs, 2) & 1: low -= 1
+                data[low + 2:low + 2 + len(f)] = f.encode(); data[iat:iat + wide] = enc(0x2000 + low); low += 3 + len(f); listing += b'\1' + f.encode() + b'\0'
+            iat += wide
+        iat += wide; listing += b'\0'
+    listing += bytes(4)
+    def exp(at): return struct.pack('<IIHHIIIIIII', 0, 0, 0, 0, at + 50, 1, 1, 1, at + 40, at + 44, at + 48) + struct.pack('<IIH', 0x1000, at + 56, 0) + b'x.dll\0' + b'Run\0'
+    def tree(at): return struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, 3, 0x80000018) + struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, 1, 0x80000030) + struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, 1033, 0x48) + struct.pack('<4I', at, len(res), 0, 0)
+    if export: e = exp(0x2800); data[0x800:0x800 + len(e)] = e
+    data[0x900:0x958] = tree(0x2980); data[0x980:0x980 + len(res)] = res
+    rel = bytearray()
+    if pointers: n = len(pointers) + len(pointers) % 2; rel += struct.pack('<II', 0x1000, 8 + 2 * n) + b''.join(struct.pack('<H', (3 if wide == 4 else 10) << 12 | p) for p in pointers) + bytes(2 * (n - len(pointers))); data[0xA00:0xA00 + len(rel)] = rel
+    def head(secs, ep, dirs, opt_code):
+        h = b'PE\0\0' + struct.pack('<HHIIIHH', 0x8664 if wide == 8 else 0x14C, len(secs), 0, 0, 0, hl - 24, 0x2022 if wide == 8 else 0x2102)
+        h += struct.pack('<HBBIIIII', 0x20B if wide == 8 else 0x10B, 14, 0, opt_code, 0, 0, ep, 0x1000) + (struct.pack('<Q', base) if wide == 8 else struct.pack('<II', 0x2000, base))
+        h += struct.pack('<IIHHHHHHIIIIHH', 0x1000, 0x200, 6, 0, 0, 0, 6, 0, 0, max(s[1] + s[2] for s in secs), 0x400, 0, 3, 0) + (struct.pack('<4Q', *[0x1000] * 4) if wide == 8 else struct.pack('<4I', *[0x1000] * 4)) + struct.pack('<II', 0, 16)
+        h += b''.join(struct.pack('<II', *dirs.get(k, (0, 0))) for k in range(16)); assert len(h) == hl
+        return h + b''.join(struct.pack('<8sIIIIIIHHI', n, vs, va, rs, rp, 0, 0, 0, 0, ch) for n, vs, va, rs, rp, ch in secs)
+    dos = b'MZ'.ljust(60, b'\0') + struct.pack('<I', 0x80); dos = dos.ljust(0x80, b'\0'); dirs = {1: (0x2000, 20 * ndll + 20), 2: (0x2900, 0x90)} | ({0: (0x2800, 60)} if export else {}) | ({5: (0x2A00, len(rel))} if pointers else {})
+    oh = head([(b'.text', 0x1000, 0x1000, tsize, 0x400, 0x60000020), (b'.data', 0x1000, 0x2000, 0x1000, 0x400 + tsize, 0xC0000040)], 0x1000, dirs, tsize); original = (dos + oh).ljust(0x400, b'\0') + bytes(text[:tsize]) + bytes(data)
+    # what UPX keeps: pointers relative and byte-swapped, branches absolute, tables empty
+    o = bytearray(text + data)
+    for p in pointers: o[p:p + wide] = (0x1010).to_bytes(wide, 'big')
+    o[0x1000:0x1000 + 20 * ndll] = bytes(20 * ndll); o[0x1200:iat + 0x1000] = bytes(iat - 0x200); o[0x1000 + names:0x1000 + low] = bytes(low - names); o[0x1800:0x183C] = bytes(60); o[0x1900:0x1958] = bytes(88); o[0x1980:0x1980 + len(res)] = bytes(len(res)); o[0x1A00:0x1A00 + len(rel)] = bytes(len(rel))
+    if kind:
+        i = last = 0
+        while i < tsize - 5:
+            jcc = kind == 0x49 and i and last != i and o[i - 1] == 0x0F and 0x80 <= o[i] <= 0x8F
+            if o[i] in {0x24: b'\xe8', 0x14: b'\xe8', 0x12: b'\xe9'}.get(kind, b'\xe8\xe9') or jcc:
+                v = i + 1 + int.from_bytes(o[i + 1:i + 5], 'little') & 0xFFFFFFFF
+                if kind < 0x20: o[i + 1:i + 5] = v.to_bytes(4, 'little' if kind < 0x14 else 'big'); i += 4; last = i + 1
+                elif v < 0x1000000: o[i + 1:i + 5] = bytes([mark]) + v.to_bytes(3, 'big'); i += 4; last = i + 1
+                else: assert o[i + 1] != mark
+            i += 1
+    lst = len(o); o += listing; rp = len(o); at = -4
+    for p in pointers: assert p - at < 0xF0; o.append(p - at); at = p
+    o.append(0); ex = len(o); o += oh + struct.pack('<II', lst, 0x2000 + names) + (struct.pack('<IB', rp, 0) if pointers else b'') + struct.pack('<H', 0); o += struct.pack('<I', ex); raw = bytes(o)
+    body = {2: lambda: nrv(raw, 'b'), 5: lambda: nrv(raw, 'd'), 8: lambda: nrv(raw, 'e'), 14: lambda: bytes([3 << 3 | 2, 3]) + lzma.compress(raw, lzma.FORMAT_RAW, filters=[dict(LZMA1, lc=3)]), 15: lambda: zlib.compress(raw)[2:-4]}[method]()
+    v1 = align(0x1000 + len(raw), 0x1000); size1 = align(len(body), 0x200); v2 = v1 + align(size1, 0x1000); third = bytearray(0x400); third[imp0:imp0 + len(side)] = side
+    if export: third[0x200:0x23C] = exp(v2 + 0x200)
+    third[0x280:0x2D8] = tree(v2 + 0x304); third[0x300:0x304] = struct.pack('<I', 0x2980); third[0x304:0x304 + len(res)] = res
+    ph = (name + b'!' if len(name) == 3 else name) + struct.pack('<4B5I4B', 13, 36 if wide == 8 else 9, method, 9, zlib.adler32(raw), zlib.adler32(body), len(raw), len(body), len(original), kind, mark if kind > 0x20 else 0, 0, 0)
+    h = dos + head([(name + b'0', v1 - 0x1000, 0x1000, 0, 0x400, 0xE0000080), (name + b'1', align(size1, 0x1000), v1, size1, 0x400, 0xE0000040), (b'.rsrc', 0x1000, v2, 0x400, 0x400 + size1, 0xC0000040)], v1, {1: (v2, 20), 2: (v2 + 0x280, 0x90)} | ({0: (v2 + 0x200, 60)} if export else {}), size1)
+    return h.ljust(0x3E0, b'\0') + ph + body.ljust(size1, b'\0') + bytes(third), original

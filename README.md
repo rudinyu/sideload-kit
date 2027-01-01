@@ -61,8 +61,9 @@ vendor's domains too, so check the source given next to it.
 
 CHM, VHD and encoded scripts (VBE/JSE) are recognised but **not opened**. Nor are PPMd and Deflate64 compression in 7-Zip and RAR, RAR files older than
 version 2.9, Quantum cabinets, and archives split over several files. The archive readers are Python code of this project, because a damaged archive must not
-reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum. Packed programs are not unpacked and .NET code
-is not read. The report says so for each file.
+reach a native parser on your computer; files taken from 7-Zip and RAR archives are checked against their checksum. Programs packed with UPX are restored
+without running them. Other packers (VMProtect, Themida, ...) cannot be undone that way and are only named. .NET code is not read. The report says so for
+each file.
 
 **How suspicious.** Each file is rated `high`, `medium`, `low`, `nothing found` or `not judged`, with every reason and its offset or RVA. The rule is fixed and
 stands at the top of `slk/suspicion.py`. `nothing found` is not "safe". Measured on files shipped with ordinary software: of 4,366 scripts
