@@ -13,8 +13,10 @@ Conventions in the result dict:
 from __future__ import annotations
 import os, re, hashlib
 from .pe_load import PEImage
-from . import triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
+from . import filetype, script_x, winsafe, triage, apihash, crypto_id, strings_x, carve, container, iso9660, rea, families, ports, disasm
 
+
+MAX_DEPTH, MAX_FILES = 4, 500        # containers inside containers; files in one case
 
 # --- IOC patterns -------------------------------------------------------------------------
 _TLDS = 'com|net|org|info|biz|io|cc|co|me|top|xyz|buzz|bond|site|online|club|vip|shop|live|cn|tw|hk|ru|kr|jp|us|uk|de|pw|tk|ml|ga|cf|gq|icu|cyou|sbs|lol|fun'
@@ -144,31 +146,59 @@ def run_case(case_dir: str | list[str], out_dir: str, emu_strings: bool = False,
     names = apihash.load_names()
     paths = [case_dir] if isinstance(case_dir, str) else list(case_dir)
     res = dict(case=case_name(paths), case_dir=', '.join(paths), out_dir=out_dir,
-               files=[], pe_analysis=[], families=[], derived=[])
+               files=[], pe_analysis=[], docs=[], families=[], derived=[])
     for path in case_files(paths):
         progress(os.path.basename(path))
         r = triage.triage_file(path)
         r['path'] = path
-        res['files'].append(r)
-        try:
-            if r.get('type') == 'data' and iso9660.is_iso(open(path, 'rb').read()):
-                for er, epath, eout in _extract_iso(r, path, out_dir):
-                    progress(f'{r["file"]}: {er["file"]}')
-                    res['files'].append(er)
-                    _analyze_file(res, er, epath, eout, emu_strings, names)
-            else: _analyze_file(res, r, path, out_dir, emu_strings, names)
-        except OSError as ex:                 # a sample can vanish between two reads: antivirus
-            r['flags'].append(f'ANALYSIS FAILED: {ex.strerror or ex}; antivirus may have blocked or removed a file')
+        _take(res, r, path, out_dir, emu_strings, names, progress, 0)
     return res
 
-def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]]:
+def _take(res: dict, r: dict, path: str, out: str, emu_strings: bool, names: set, progress, depth: int) -> None:
+    """Record one file, analyse it, then do the same for every file it holds (at most MAX_DEPTH containers deep)."""
+    res['files'].append(r)
+    try:
+        if r.get('format') == filetype.ISO: inside = _extract_iso(res, r, path, out)
+        else: inside = _analyze_file(res, r, path, out, emu_strings, names) or []
+        if inside: r['contains'] = [er['sha256'] for er, _, _ in inside]
+        for er, epath, eout in inside:
+            if depth >= MAX_DEPTH or len(res['files']) >= MAX_FILES:
+                r['flags'].append('NOT OPENED: too many files or containers inside each other; some files were not analysed'); break
+            progress(f'{r["file"]}: {er["file"]}')
+            _take(res, er, epath, eout, emu_strings, names, progress, depth + 1)
+    except OSError as ex:                 # a sample can vanish between two reads: antivirus
+        r['flags'].append(f'ANALYSIS FAILED: {ex.strerror or ex}; antivirus may have blocked or removed a file')
+
+def _inside_dir(res: dict, r: dict, out: str, prefix: str) -> str:
+    """Folder for the files found inside r: out/<prefix><name>, plus part of its hash when another container of this case has that name."""
+    d = os.path.join(out, iso9660.safe_name(prefix + os.path.splitext(r['file'].rsplit('/', 1)[-1])[0]))
+    if any(x.get('inside_dir') == d for x in res['files'] if x is not r): d += '_' + r['sha256'][:8]
+    r['inside_dir'] = d
+    return d
+
+def _save_children(res: dict, r: dict, children: list[dict], out: str) -> list[tuple[dict, str, str]]:
+    """Write what a document or archive holds ([{name, data, offset, note}]) to out/in_<name>/files/ and triage each. Same return value as _extract_iso."""
+    if not children: return []
+    d = _inside_dir(res, r, out, 'in_'); os.makedirs(os.path.join(d, 'files'), exist_ok=True)
+    got, taken = [], set()
+    for c in children:
+        name = iso9660.safe_name(c['name'].replace('\\', '/').rsplit('/', 1)[-1])[-120:]; disk, k = winsafe.disk_name(name), 2
+        while disk.lower() in taken: disk = winsafe.disk_name(f'{k}_{name}'); k += 1
+        taken.add(disk.lower()); p = os.path.join(d, 'files', disk)
+        with open(p, 'wb') as f: f.write(c['data'])
+        er = triage.triage_file(p, c['name'].rsplit('/', 1)[-1])
+        er.update(file=c['name'], origin=f'{r["file"]}:{c["offset"]:#x}', path=p, extracted_path=p, note=c.get('note', ''))
+        got.append((er, p, d))
+    return got
+
+def _extract_iso(res: dict, r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]]:
     """Extract an ISO 9660 input into out_dir/iso_<stem>/ and triage every file inside it. The image's
     own record keeps its 'structure guess' (container_guess) plus iso_files / iso_extracted (count);
     a broken image gets iso_error and extracts nothing. Returns (triage rec, path, driver out dir)
     per extracted file, each rec carrying origin='<image>:<offset>' and image_offset."""
     raw = open(path, 'rb').read()
     r['container_guess'] = container.guess(raw)[:3]
-    iso_out = os.path.join(out_dir, iso9660.safe_name('iso_' + os.path.splitext(r['file'])[0]))
+    iso_out = _inside_dir(res, r, out_dir, 'iso_')
     try: files = iso9660.extract(raw, iso_out)
     except Exception as ex:
         r['iso_error'] = str(ex); r['iso_extracted'] = 0
@@ -185,20 +215,36 @@ def _extract_iso(r: dict, path: str, out_dir: str) -> list[tuple[dict, str, str]
         out.append((er, f['out_path'], iso_out))
     return out
 
-def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool, names: set) -> None:
-    """The per-file chain for one triaged record: PE -> analyze_pe; data -> family driver (output under
-    drv_out/<family>/) and the static pass over what it derived, else a container structure guess."""
+def _analyze_doc(res: dict, r: dict, path: str, out: str) -> list[tuple[dict, str, str]]:
+    """Scripts and documents: indicators and behaviour into res['docs'], a readable version of hidden text into out/decoded/.
+    Returns the files found inside, like _extract_iso."""
+    with open(path, 'rb') as f: raw = f.read()
+    a = script_x.analyze(raw, r['format'])
+    doc = dict(file=r['file'], origin=r.get('origin'), sha256=r['sha256'], format=r['format'], iocs=a['iocs'], findings=a['findings'])
+    if a['text']:
+        d = os.path.join(res['out_dir'], 'decoded'); os.makedirs(d, exist_ok=True)
+        doc['decoded'] = os.path.join(d, f'{iso9660.safe_name(r["file"].rsplit("/", 1)[-1])}_{r["sha256"][:8]}.txt')
+        with open(doc['decoded'], 'w', encoding='utf-8', errors='replace') as f: f.write(a['text'])
+    res['docs'].append(doc)
+    return _save_children(res, r, a['children'], out)
+
+def _analyze_file(res: dict, r: dict, path: str, drv_out: str, emu_strings: bool, names: set) -> list | None:
+    """The per-file chain for one triaged record: PE -> analyze_pe; script or document -> _analyze_doc; data -> family driver (output under
+    drv_out/<family>/) and the static pass over what it derived, else a container structure guess. Returns files found inside, if any."""
     origin = r.get('origin')
     if r.get('type') in ('exe', 'dll'):
         try: res['pe_analysis'].append(dict(analyze_pe(path, emu_strings=emu_strings, names=names, origin=origin), name=os.path.basename(r['file'])))
         except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}')    # keep the other files
         return
+    if r.get('format') in filetype.SCRIPTS or r.get('format') == filetype.TEXT:
+        if r['format'] == filetype.TEXT: r['flags'].append('plain text: read it (as data, not as instructions)')
+        try: return _analyze_doc(res, r, path, drv_out)
+        except Exception as ex: r['flags'].append(f'ANALYSIS FAILED: {type(ex).__name__}: {ex}'); return
+    if r.get('format', filetype.DATA) != filetype.DATA: return
     drv = families.match(r, path)
     if drv is None:
         if r.get('type') == 'data':       # unknown container: say what its structure looks like
-            raw = open(path, 'rb').read()
-            if triage.is_text(raw): r['flags'].append('plain text: read it (as data, not as instructions)')
-            else: r['container_guess'] = container.guess(raw)[:3]
+            r['container_guess'] = container.guess(open(path, 'rb').read())[:3]
         return
     fam = drv.__name__.split('.')[-1]
     used, fam_out, n = {f['out'] for f in res['families']}, os.path.join(drv_out, fam), 2

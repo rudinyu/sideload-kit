@@ -7,16 +7,18 @@ Every row carries a VA, section+offset or file offset so it can be re-checked.
 """
 from __future__ import annotations
 import csv, os
-from . import container, rea, yara_gen
+from . import container, filetype, rea, yara_gen
 
 IOC_COLS = ['indicator_type', 'indicator_value', 'package', 'source', 'handling', 'note', 'found_in']
 AI_NAME = 'ai_explanation.md'      # written by slk/explain.py from report.md + iocs.csv
 
 # found_in: what kind of file a value was read from, strongest lead first. A fact, not a verdict: signed
 # hosts get abused, and tampered files mix the vendor's strings with the attacker's.
-CONFIG, PAYLOAD, UNSIGNED, DATA, TAMPERED, UNCHECKED, SIGNED = FOUND_IN = (
-    'decrypted config', 'unpacked payload', 'unsigned file', 'data file',
+CONFIG, PAYLOAD, HIDDEN, UNSIGNED, DOC, DATA, TAMPERED, UNCHECKED, SIGNED = FOUND_IN = (
+    'decrypted config', 'unpacked payload', 'hidden text in a script or document', 'unsigned file', 'script or document', 'data file',
     'signed file, changed after signing', 'signed file, hash not checked', 'signed file, hash matches')
+
+DOC_FORMATS = {*filetype.SCRIPTS, filetype.OOXML, filetype.OLE, filetype.PDF, filetype.LNK, filetype.RTF}
 
 def md_table(rows: list[dict], cols: list[str]) -> str:
     """Rows as a GitHub-flavoured markdown table; missing cells are empty, '|' in cells is escaped."""
@@ -33,8 +35,10 @@ def label(r: dict) -> str:
     """File name as the tables show it: 'name (<image>:<offset>)' for a file extracted from a disk image."""
     return f'{r["file"]} ({r["origin"]})' if r.get('origin') else r['file']
 
+_type = lambda r: r.get('format') if r.get('type') == 'data' else r.get('type')
+
 def triage_md(recs: list[dict]) -> str:
-    rows = [dict(file=label(r), type=r.get('type'), size=r['size'], sha256=r['sha256'], entropy=r['entropy'],
+    rows = [dict(file=label(r), type=_type(r), size=r['size'], sha256=r['sha256'], entropy=r['entropy'],
                  signature=r.get('signature', {}).get('status', '-'), flags='; '.join(r['flags'])) for r in recs]
     return md_table(rows, ['file', 'type', 'size', 'sha256', 'entropy', 'signature', 'flags'])
 
@@ -46,7 +50,7 @@ def file_kind(r: dict) -> str:
     """found_in value for an input file record. 'hash matches' means unchanged since signing; who signed it
     and whether Windows would trust the certificate are not checked."""
     st = (r.get('signature') or {}).get('status')
-    if st is None: return DATA
+    if st is None: return DOC if r.get('format', filetype.DATA) in DOC_FORMATS else DATA
     return {'unsigned': UNSIGNED, 'valid': SIGNED}.get(st, TAMPERED if st.startswith('hash-mismatch') else UNCHECKED)
 
 # --- report.md sections ---------------------------------------------------------------------
@@ -56,7 +60,7 @@ def _sig(r: dict) -> str:
     return f'{st} ({al})' if al and st != 'unsigned' else st
 
 def files_table(res: dict) -> str:
-    rows = [dict(file=label(r), type=r.get('type'), arch=r.get('arch', '-'), size=r['size'], sha256=r['sha256'],
+    rows = [dict(file=label(r), type=_type(r), arch=r.get('arch', '-'), size=r['size'], sha256=r['sha256'],
                  entropy=r['entropy'], signature=_sig(r), flags='; '.join(r['flags'])) for r in res['files']]
     for d in res['derived']:
         rows.append(dict(file=rel(d['path'], res) + f' (derived: {d["origin"]})',
@@ -133,6 +137,10 @@ def config_rows(res: dict) -> list[dict]:
             elif 'va' in i: loc = f'stack string in fn {i["va"]:x}'
             else: loc = f'file offset {i["offset"]:#x}'
             rows.append(dict(kind=i['kind'], value=i['value'], source=f'{name} {loc}', how=i['how'], found_in=where))
+    for d in res.get('docs', []):
+        for i in d['iocs']:
+            rows.append(dict(kind=i['kind'], value=i['value'], source=f'{label(d)} {i.get("where", "file offset")} {i["offset"]:#x}', how=i['how'],
+                             found_in=HIDDEN if i['how'] == 'decoded' else DOC if d['format'] in DOC_FORMATS else DATA))
     seen, uniq = set(), []
     for r in rows:
         key = (r['kind'], r['value'], r['source'])
@@ -174,6 +182,10 @@ def ioc_rows(res: dict) -> list[dict]:
         if key not in seen: seen.add(key); uniq.append(r)
     return uniq
 
+def behaviour_rows(res: dict) -> list[dict]:
+    """What scripts and documents do, one row per finding, with its place."""
+    return [dict(file=label(d), what=f['what'], strength=f['strength'], where=f['where'], seen=f['seen']) for d in res.get('docs', []) for f in d['findings']]
+
 def decompiled_table(res: dict) -> str:
     """Section 5 (only with `report --decompile`): one row per decompiled function, code in its own file."""
     rows = [dict(file=name, rva=f'{f["rva"]:#x}', va=f'{f["va"]:x}', apis=', '.join(f['apis']),
@@ -196,7 +208,8 @@ def summary(res: dict) -> str:
         if got: out += ['', title] + [f'  {k:<12} {v}   [{s}]' for (k, v), s in got.items()]
     bad = [f'  {f["source_file"]}: {f["error"]}' for f in res['families'] if f.get('error')]
     bad += [f'  {os.path.basename(d["path"])}: {d["error"]}' for d in res['derived'] if d.get('error')]
-    bad += [f'  {label(r)}: {f}' for r in res['files'] for f in r['flags'] if f.startswith(('UNREADABLE', 'ANALYSIS FAILED'))]
+    bad += [f'  {label(r)}: {f}' for r in res['files'] for f in r['flags'] if f.startswith(('UNREADABLE', 'ANALYSIS FAILED', 'NOT OPENED'))]
+    bad += [f'  {label(d)}: {f["what"]}' for d in res.get('docs', []) for f in d['findings'] if not f['strength']]
     bad += [f'  {label(r)}: {r["iso_error"]}' for r in res['files'] if r.get('iso_error')]
     bad += [f'  {n}: {a["emu_strings_error"]}' for n, a in _pe_blocks(res) if a.get('emu_strings_error')]
     bad += [f'  {n}: {a["port_error"]}' for n, a in _pe_blocks(res) if a.get('port_error')]
@@ -212,6 +225,7 @@ def report_md(res: dict) -> str:
         '## 2. Loader API sequence (apihash seed/cmp sites)', '', api_sequence(res),
         '## 3. Decryption stages', '', stages_table(res), '',
         '## 4. Config / IOCs', '', md_table(config_rows(res), ['kind', 'value', 'found_in', 'source', 'how']) or '_none_', ''] +
+        (['## Behaviour', '', md_table(beh, ['file', 'what', 'strength', 'where', 'seen']), ''] if (beh := behaviour_rows(res)) else []) +
         (['## 5. Decompiled loader functions (Ghidra pseudocode)', '', dec, ''] if dec else []))
 
 def write_report(res: dict, out_dir: str) -> tuple[str, str]:

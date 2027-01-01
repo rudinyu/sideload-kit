@@ -2,7 +2,7 @@
 import os, hashlib
 from .pe_load import PEImage
 from .carve import entropy
-from . import authenticode
+from . import authenticode, filetype
 
 SYSTEM_DLLS = {'kernel32.dll','kernelbase.dll','ntdll.dll','user32.dll','advapi32.dll','gdi32.dll','shell32.dll','ole32.dll',
  'oleaut32.dll','comctl32.dll','shlwapi.dll','msvcrt.dll','version.dll','comdlg32.dll','gdiplus.dll','wininet.dll','ws2_32.dll',
@@ -23,11 +23,15 @@ def triage_file(path, name=None):
     rec = dict(file=name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
                md5=hashlib.md5(raw).hexdigest(), entropy=round(entropy(raw), 3), flags=[])
     if raw[:2] != b'MZ':
-        rec['type'] = 'data'
+        rec['type'] = 'data'; rec['format'] = filetype.identify(raw, name)
         from .carve import looks_like_code_x64
+        if (why := filetype.mismatch(rec['format'], name)): rec['flags'].append('MISLEADING NAME: ' + why)
+        if rec['format'] in filetype.UNOPENED: rec['flags'].append(f'NOT OPENED: {rec["format"]}; slk does not read this format')
+        if rec['format'] != filetype.DATA: return rec
         if looks_like_code_x64(raw[:8]): rec['flags'].append('starts with x64 code (unpacker stub + packed payload)')
         if rec['entropy'] > 7.9: rec['flags'].append('encrypted/compressed container (entropy>7.9)')
         return rec
+    if (why := filetype.mismatch(filetype.PE, name)): rec['flags'].append('MISLEADING NAME: ' + why)
     try: pe = PEImage(path)
     except Exception as ex:
         rec['type'] = 'pe-unparseable'; rec['flags'].append(str(ex)); return rec
@@ -60,12 +64,6 @@ def triage_file(path, name=None):
     if rec['type'] == 'dll' and rec['signature']['status'] == 'unsigned' and rec.get('version'):
         rec['flags'].append('unsigned DLL carrying version info')
     return rec
-
-def is_text(raw: bytes) -> bool:
-    """UTF-8 text without control characters (a readme, a script, a config), as opposed to a container."""
-    try: s = raw.decode('utf-8-sig')
-    except UnicodeDecodeError: return False
-    return bool(s) and all(c.isprintable() or c in '\r\n\t' for c in s)
 
 def list_files(d: str) -> list[str]:
     """Files directly inside d, sorted, without Finder's .DS_Store."""
