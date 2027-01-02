@@ -27,8 +27,14 @@ def test_planted_modules_are_not_loaded(tmp_path):
     for n in ('json', 'pefile', 'argparse'): (tmp_path / f'{n}.py').write_text('raise SystemExit("PLANTED")', encoding='utf-8')
     # what the installed console script does, run from a hostile directory that is also on PYTHONPATH
     code = f'import sys; sys.path.append({ROOT!r}); import os; from slk import _entry; os.execv = lambda e, a: print("restart", a[1:4]) or sys.exit(0); _entry._run_and_wait = lambda a: os.execv(0, a)\n_entry.cli()'
-    r = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, capture_output=True, encoding='utf-8', env=dict(os.environ, PYTHONPATH=str(tmp_path)))
-    assert r.stdout.strip() == "restart ['-I', '-m', 'slk']" and 'PLANTED' not in r.stderr
+    env = dict(os.environ, PYTHONPATH=str(tmp_path))
+    r = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, capture_output=True, encoding='utf-8', env=env)
+    assert 'PLANTED' not in r.stdout + r.stderr
+    born_isolated = subprocess.run([sys.executable, '-c', 'import sys; print(sys.flags.isolated)'], capture_output=True, encoding='utf-8', env=env).stdout.strip() == '1'
+    if born_isolated:       # a python._pth build (the portable zip): already isolated, no restart, straight to the CLI
+        assert r.returncode == 2 and 'usage: slk' in r.stderr and 'restart' not in r.stdout
+    else:
+        assert r.stdout.strip() == "restart ['-I', '-m', 'slk']"
 
 
 def _slk(*args, cwd=None):
