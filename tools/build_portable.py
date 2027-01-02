@@ -151,7 +151,7 @@ def build(out_dir: str, cache: str | None) -> str:
         for d, _, files in os.walk(work):
             for f in sorted(files):
                 p = os.path.join(d, f); z.write(p, os.path.relpath(p, out_dir).replace(os.sep, '/'))
-    open(zpath + '.sha256', 'w').write(f'{hashlib.sha256(open(zpath, "rb").read()).hexdigest()}  {os.path.basename(zpath)}\n')
+    open(zpath + '.sha256', 'w', newline='\n').write(f'{hashlib.sha256(open(zpath, "rb").read()).hexdigest()}  {os.path.basename(zpath)}\n')
     print(f'wrote {zpath} ({os.path.getsize(zpath) // 1048576} MB) and {zpath}.sha256')
     return zpath
 
