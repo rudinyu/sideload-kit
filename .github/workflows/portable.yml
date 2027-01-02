@@ -1,0 +1,53 @@
+name: portable-windows
+# Builds the portable Windows zip (tools/build_portable.py), runs it on a Windows runner the way a user
+# would, and attaches it to the GitHub release of a v* tag. `workflow_dispatch` builds and tests without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write          # only used by the release step, only on a tag
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Build the zip
+        run: python -I tools/build_portable.py -o dist
+      - name: Run the portable slk.cmd
+        shell: cmd
+        run: |
+          dist\slk-portable-win64\slk.cmd --version || exit /b 1
+          dist\slk-portable-win64\slk.cmd skill > nul || exit /b 1
+      - name: Installed-command smoke test against the portable interpreter
+        env:
+          SLK_PYTHON: ${{ github.workspace }}\dist\slk-portable-win64\python\python.exe
+        run: python -I tests/smoke_installed.py
+      - name: Tests under the portable interpreter
+        # after the zip is written: pytest goes into the unpacked folder only (a ._pth interpreter ignores PYTHONPATH)
+        run: |
+          python -m pip install pytest --target dist\slk-portable-win64\python\Lib\site-packages --quiet
+          dist\slk-portable-win64\python\python.exe -m pytest -q
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: slk-portable-win64
+          path: |
+            dist/slk-portable-win64-*.zip
+            dist/slk-portable-win64-*.zip.sha256
+          if-no-files-found: error
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$env:TAG" 2>$null || gh release create "$env:TAG" --title "$env:TAG" --notes "sideload-kit $env:TAG. Windows: unzip slk-portable-win64-*.zip and run slk.cmd (see README.txt inside). Other systems: uv tool install git+https://github.com/rudinyu/sideload-kit"
+          gh release upload "$env:TAG" (Get-Item dist/slk-portable-win64-*.zip).FullName (Get-Item dist/slk-portable-win64-*.zip.sha256).FullName --clobber

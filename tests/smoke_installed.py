@@ -1,12 +1,17 @@
 """CI: run the installed `slk` command the way a user does, from a folder that contains planted files.
-All samples are the harmless hand-built fixtures."""
+All samples are the harmless hand-built fixtures. SLK_PYTHON=<python.exe of the portable zip> runs that
+interpreter's `-I -m slk` instead of the `slk` installed next to this Python."""
 import os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
 from fixtures.pe_writer import build_x64_fixture   # noqa: E402
 
-slk = shutil.which('slk', path=os.path.dirname(sys.executable) + os.pathsep + os.path.join(os.path.dirname(sys.executable), 'Scripts'))
-assert slk, 'slk is not installed next to this Python'
+if os.environ.get('SLK_PYTHON'):
+    cmd = [os.environ['SLK_PYTHON'], '-I', '-m', 'slk']
+else:
+    slk = shutil.which('slk', path=os.path.dirname(sys.executable) + os.pathsep + os.path.join(os.path.dirname(sys.executable), 'Scripts'))
+    assert slk, 'slk is not installed next to this Python'
+    cmd = [slk]
 d = tempfile.mkdtemp()
 for n in ('json.py', 'pefile.py', 'subprocess.py', 'argparse.py', 'urllib.py', 'socket.py'): open(os.path.join(d, n), 'w', encoding='utf-8').write('raise SystemExit("PLANTED")')
 if os.name == 'nt':                 # a planted program that would be visible if it ran
@@ -17,7 +22,7 @@ env = dict(os.environ, PYTHONPATH=d)
 
 
 def run(*args, code=0):
-    r = subprocess.run([slk, *args], cwd=d, env=env, capture_output=True, encoding='utf-8')
+    r = subprocess.run([*cmd, *args], cwd=d, env=env, capture_output=True, encoding='utf-8')
     print('$ slk', *map(ascii, args)); print(ascii(r.stdout)[:1500]); print(ascii(r.stderr)[:600])
     assert r.returncode == code and 'PLANTED' not in r.stdout + r.stderr, r.returncode
     return r.stdout
