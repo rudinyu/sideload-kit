@@ -17,7 +17,26 @@
 
 ## 1. 安裝
 
-`slk` 可以在 Windows（64 位元 Intel 或 AMD）、macOS 和 Linux 上執行。需要 Python 3.11 以上，並用 [uv](https://docs.astral.sh/uv/) 安裝。
+`slk` 可以在 Windows（64 位元 Intel 或 AMD）、macOS 和 Linux 上執行。
+
+**一鍵安裝。** Windows 請在 PowerShell 執行：
+
+```powershell
+irm https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.ps1 | iex
+```
+
+它會下載最新 release 的可攜式 zip（裡面已含 Python，不需要另外安裝任何東西），解壓到
+`%LOCALAPPDATA%\Programs\sideload-kit`，把該資料夾加進 PATH，並安裝給 AI 代理用的指南。
+也可以自己到 [releases 頁面](https://github.com/rudinyu/sideload-kit/releases) 下載 `slk-portable-win64-<版本>.zip`，
+解壓到任何地方，在該資料夾執行 `slk.cmd`。
+
+Mac 或 Linux：
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.sh | sh
+```
+
+完成後開一個新的終端機。以下是手動安裝方式，使用 [uv](https://docs.astral.sh/uv/)，需要 Python 3.11 以上。
 
 Mac：
 
@@ -261,6 +280,8 @@ slk explain out/case1 --model mymodel --lang zh-TW
 - Ollama 的雲端模型會把報告傳出去，所以會被拒絕。
 
 ## 更新與移除
+
+Windows 用一鍵安裝或可攜式 zip 裝的：再執行一次安裝指令，它會整個資料夾換新。用 uv 裝的：
 
 ```bash
 uv tool upgrade sideload-kit

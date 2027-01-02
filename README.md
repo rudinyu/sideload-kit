@@ -16,6 +16,25 @@ Built from two real cases (Dec 2026):
   (ordinal 8) + `Rainmeter.bin` (ror13 stub + Huffman) → inner DLL with ChaCha20 config (WSS C2).
 
 ## Install
+### One click
+Windows, in PowerShell (downloads the portable zip of the latest release: Python is inside, nothing else is needed):
+```powershell
+irm https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.ps1 | iex
+```
+macOS or Linux (installs [uv](https://docs.astral.sh/uv/) if missing, then `slk` in its own environment):
+```bash
+curl -LsSf https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.sh | sh
+```
+Both put `slk` on your PATH and install the [agent guide](#use-it-from-any-ai-agent); open a new terminal afterwards.
+Read the script first if you prefer: [install.ps1](install.ps1), [install.sh](install.sh).
+
+### Windows without any installer
+Download `slk-portable-win64-<version>.zip` from [Releases](https://github.com/rudinyu/sideload-kit/releases), unzip it
+anywhere and run `slk.cmd`. It carries its own Python (the embeddable build from python.org) and the three packages;
+it ignores other Python installations on the machine. `tools/build_portable.py` builds it, and the
+`portable-windows` workflow builds, runs and attaches it to every `v*` release.
+
+### With uv
 Needs Python 3.11+ on Windows (x64), macOS or Linux. This puts a `slk` command on your PATH, in its own environment:
 ```
 uv tool install git+https://github.com/rudinyu/sideload-kit      # or: pipx install git+https://...

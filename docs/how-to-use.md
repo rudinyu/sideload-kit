@@ -18,7 +18,27 @@ why, what is hidden inside, and where does it connect? It never runs the sample.
 
 ## 1. Install
 
-`slk` runs on Windows (64-bit Intel or AMD), macOS and Linux. It needs Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) to install it.
+`slk` runs on Windows (64-bit Intel or AMD), macOS and Linux.
+
+**One click.** On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.ps1 | iex
+```
+
+It downloads the portable zip of the latest release (Python is inside, nothing else is needed), unpacks it under
+`%LOCALAPPDATA%\Programs\sideload-kit`, adds that folder to your PATH and installs the guide for AI agents.
+You can also take `slk-portable-win64-<version>.zip` from the [releases page](https://github.com/rudinyu/sideload-kit/releases)
+yourself, unzip it anywhere and run `slk.cmd` from that folder.
+
+On a Mac or Linux:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/rudinyu/sideload-kit/master/install.sh | sh
+```
+
+Open a new terminal afterwards. The rest of this section is the manual way, with [uv](https://docs.astral.sh/uv/);
+it needs Python 3.11 or later.
 
 On a Mac:
 
@@ -264,6 +284,9 @@ Mac and longer on a computer without a fast graphics chip. The page is printed a
 - Ollama's cloud models are refused, because they would send the report away.
 
 ## Update and uninstall
+
+Installed with one click or from the portable zip on Windows: run the install line again, it replaces the folder.
+Installed with uv:
 
 ```bash
 uv tool upgrade sideload-kit
